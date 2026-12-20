@@ -1,0 +1,26 @@
+.gradle/
+.idea/
+local.properties
+*.keystore
+*.jks
+*.apk
+*.idsig
+*.iml
+build/
+out/
+
+# Never commit local profiles, credentials or phone diagnostics
+/app/src/main/assets/local-roles.json
+
+.env
+.env.*
+*.pem
+*.p12
+*.key
+*.log
+*.zip
+*.bak
+*.db
+captures/
+keystore.properties
+signing.properties

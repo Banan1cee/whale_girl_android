@@ -1,0 +1,11 @@
+<resources>
+    <style name="WhaleTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#184F87</item>
+        <item name="android:windowBackground">#F2F6FB</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">#101E32</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+    </style>
+</resources>

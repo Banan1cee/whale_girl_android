@@ -1,0 +1,857 @@
+package cn.whalegirl.mobile;
+
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.util.*;
+
+public final class GroupChecks {
+    static int n;
+    static void ok(boolean b,String what){
+        if(!b)throw new AssertionError("group "+what);n++;
+    }
+    static ChatRule rule(String name,int mode){
+        return new ChatRule(name,true,"鲸鲸",mode,"天气",ChatRule.DEFAULT,"");
+    }
+    static final ChatRule A=rule("鲸一群",ChatRule.MENTION),B=rule("鲸二群",ChatRule.KEYWORD),C=rule("鲸三群",ChatRule.ALL);
+    static final List<ChatRule> ALL=Arrays.asList(A,B,C);
+    static AccessibilityNodeInfo node(String type,String s,int l,int t,int r,int b){
+        return new AccessibilityNodeInfo(type,s,l,t,r,b);
+    }
+    static AccessibilityNodeInfo text(String s,int x,int y){
+        return node("TextView",s,x,y,x+390,y+76);
+    }
+    static AccessibilityNodeInfo root(){return node("FrameLayout","",0,0,1080,2400);}
+    static AccessibilityNodeInfo list(AccessibilityNodeInfo r){return r.add(node("ListView","",0,220,1080,2080));}
+    static AccessibilityNodeInfo tile(AccessibilityNodeInfo list,String name,String s,int badge){
+        int t=245+list.children.size()*200;
+        AccessibilityNodeInfo r=list.add(node("LinearLayout","",0,t,1080,t+196));r.clickable=true;
+        r.add(text(name,190,t+4));r.add(text("云："+s,190,t+90));
+        if(badge>0)r.add(node("TextView",Integer.toString(badge),100,t+8,155,t+61));
+        return r;
+    }
+    static String msg(ChatRule r){return r==A?"@鲸鲸 你好一":r==B?"天气二":"你好三";}
+    static final class Screen {
+        AccessibilityNodeInfo r=root(),list=list(r),editor,title,back,send;
+        Screen(String name,String phrase){
+            title=r.add(node("TextView",name+" (23)",179,80,811,190));
+            back=r.add(node("Button","返回",4,68,120,180));back.clickable=true;
+            editor=r.add(node("EditText","",149,2120,780,2300));
+            send=r.add(node("Button","发送",820,2121,1030,2300));send.clickable=true;
+            left(phrase);
+        }
+        void left(String value){
+            int t=350+list.children.size()*188;
+            AccessibilityNodeInfo row=list.add(node("FrameLayout","",0,t,1080,t+180));
+            row.add(text("云",177,t));row.add(text(value,177,t+81));
+        }
+        void echo(String value){list.add(text(value,600,1700));editor.name="";}
+    }
+    static final class Robot implements GroupDriver.Port {
+        final GroupQueue q;
+        final GroupDriver d;
+        Robot(){this(ALL);}
+        Robot(Collection<ChatRule> cards){q=new GroupQueue(cards);d=new GroupDriver(q,this);}
+        final List<String> sent=new ArrayList<>();
+        boolean linkAvailable;
+        int fills,taps,clicks,opened,requests,confirmed;
+        public boolean reveal(AccessibilityNodeInfo node){requests++;return true;}
+        public boolean openNotice(GroupQueue.Lane lane){
+            if(!linkAvailable)return false;
+            linkAvailable=false;opened++;return true;
+        }
+        long now=100;
+        public boolean click(AccessibilityNodeInfo b){
+            taps++;if("发送".equals(b.name))clicks++;
+            return b.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        int erased;
+        boolean refuseErase;
+        public boolean retract(GroupPage frame,ChatRule card,String expected){
+            ok(d.phase==GroupDriver.Phase.FILLED&&frame.chat(card)&&frame.draftEquals(expected),"exact draft at rollback");
+            erased++;
+            if(refuseErase)return false;
+            frame.editor.name="";return true;
+        }
+        public boolean fill(AccessibilityNodeInfo e,String body){fills++;e.name=body;return true;}
+        public void echoed(GroupQueue.Lane l){confirmed++;}
+        public void submitted(GroupQueue.Lane l){sent.add(l.rule.name+"/"+l.answer);}
+        void show(AccessibilityNodeInfo r){
+            // WeChat replaces the plus button with Send only for a non-empty editor.
+            boolean editing=false;
+            for(AccessibilityNodeInfo child:r.children)if(child.isEditable()&&!child.name.isEmpty())editing=true;
+            for(AccessibilityNodeInfo child:r.children)if("发送".equals(child.name))child.visible=editing;
+            d.step(new GroupPage(r,q.groups.keySet()),now);now+=240;
+        }
+        void stable(AccessibilityNodeInfo r){show(r);show(r);}
+        GroupPage page(AccessibilityNodeInfo r){return new GroupPage(r,q.groups.keySet());}
+        AccessibilityNodeInfo index(int unread){
+            AccessibilityNodeInfo r=root(),list=list(r);
+            for(int i=0;i<ALL.size();i++){
+                ChatRule c=ALL.get(i);tile(list,c.name,msg(c),(unread&(1<<i))!=0?1:0);
+            }
+            return r;
+        }
+        Screen openReady(){
+            show(index(0));stable(index(1));Screen s=new Screen(A.name,msg(A));stable(s.r);
+            now+=1200;GroupQueue.Call x=q.issue(now).get(0);q.finish(x,"答复一",now);return s;
+        }
+    }
+    static void three(){
+        Robot h=new Robot();
+        h.show(h.index(0));ok(h.taps==0,"no old unread clicks");
+        int unread=7;
+        for(ChatRule c:ALL){
+            h.stable(h.index(unread));
+            ok(h.d.selected.rule==c,"opening right group");
+            Screen s=new Screen(c.name,msg(c));h.stable(s.r);
+            ok(h.d.phase==GroupDriver.Phase.STAY,"verify group before generating");
+            h.now+=1200;GroupQueue.Call job=h.q.issue(h.now).get(0);
+            ok(job.prompt.equals("云： "+msg(c))&&job.rule==c&&job.speaker.equals("云"),"no cross-talk");
+            ok(h.q.issue(h.now+60).isEmpty(),"one worker per lane");
+            ok(h.q.finish(job,"答复"+c.name,h.now),"completed");
+            h.stable(s.r);
+            ok(s.editor.name.equals("答复"+c.name),"accurate target");
+            h.show(s.r);
+            ok(h.d.phase==GroupDriver.Phase.VERIFY&&h.confirmed==h.clicks-1,"no memory on click");
+            h.show(s.r);ok(s.send.acts==1,"never repeat");
+            s.echo("答复"+c.name);h.show(s.r);
+            ok(h.d.phase==GroupDriver.Phase.STAY&&h.confirmed==h.clicks,"one memory event per echo");
+            unread&=~(1<<ALL.indexOf(c));
+            h.stable(s.r);
+            ok(unread==0?h.d.stay:h.d.phase==GroupDriver.Phase.BACK,"only back for queued work");
+        }
+        ok(h.q.issue(h.now).isEmpty()&&h.sent.size()==3&&h.clicks==3,"three exact sends");
+        ok(h.d.returns==2&&h.d.arrived==3&&h.d.verified==3,"no idle switch");
+        GroupQueue q=new GroupQueue(ALL);
+        for(ChatRule r:ALL)q.append(q.groups.get(r.name),Collections.singletonList(new GroupQueue.Bubble(msg(r),"云",true)),0,10);
+        List<GroupQueue.Call> jobs=q.issue(1000);
+        ok(jobs.size()==3,"independent queue");
+        Collections.reverse(jobs);
+        for(GroupQueue.Call job:jobs){
+            ok(q.finish(job,"答复"+job.rule.name,1300),"out-of-order response");
+            ok(q.groups.get(job.rule.name).answer.equals("答复"+job.rule.name),"responses isolated");
+        }
+    }
+    static void safety(){
+        Robot h=new Robot();Screen s=h.openReady();
+        s.title.name=B.name+"(20)";h.stable(s.r);
+        ok(h.fills==0&&h.d.phase==GroupDriver.Phase.STOP,"wrong receiver");
+        h=new Robot();s=h.openReady();s.editor.name="草稿";h.stable(s.r);ok(h.fills==0,"existing draft");
+        h=new Robot();s=h.openReady();s.title.name=A.name;h.stable(s.r);
+        ok(h.fills==0,"private chat with same name");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.left("新来信");h.stable(s.r);
+        ok(h.clicks==0&&h.d.awaitingClear&&h.d.cancelledDrafts==1&&!h.d.selected.pending(),"updated after typing cancels attempt");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.title.name=B.name+" (20)";h.show(s.r);
+        ok(h.clicks==0,"title changed before click");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.editor.name="用户重写";h.show(s.r);ok(h.clicks==0,"edited");
+        h=new Robot();s=h.openReady();h.stable(s.r);h.q.close();h.show(s.r);ok(h.clicks==0,"cancel after typing");
+        h=new Robot();s=h.openReady();h.stable(s.r);h.show(s.r);h.now+=10000;h.show(s.r);
+        ok(h.clicks==1&&h.d.awaitingClear&&h.d.unconfirmed==1,"missing echo no retry");
+        h=new Robot();AccessibilityNodeInfo index=h.index(1);tile(index.children.get(0),A.name,"文字",2);h.show(index);
+        ok(h.d.phase==GroupDriver.Phase.STOP&&h.taps==0,"duplicate name");
+        h=new Robot();s=h.openReady();s.left("@鲸鲸 补充");h.stable(s.r);
+        ok(h.fills==0&&h.d.phase==GroupDriver.Phase.STAY,"append before send");
+        h=new Robot();s=h.openReady();s.r.pkg="other";h.stable(s.r);ok(h.taps==1&&h.fills==0,"non WeChat");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.send.clickable=false;h.show(s.r);ok(h.clicks==0,"no button");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.r.window=9;h.show(s.r);ok(h.clicks==0,"window changed");
+        h=new Robot();s=h.openReady();s.echo("别人发的");h.stable(s.r);ok(h.fills==0,"outbound ignored");
+    }
+    static void merges(){
+        GroupQueue q=new GroupQueue(ALL);
+        GroupQueue.Lane l=q.groups.get(A.name);
+        q.list(l,"旧",2,0);ok(!l.dirty,"first list baseline");
+        q.list(l,"云：@鲸鲸 三",5,40);ok(l.dirty&&l.delta==3,"merged unread delta");
+        GroupQueue.Bubble one=new GroupQueue.Bubble("@鲸鲸 一","云",true),
+                two=new GroupQueue.Bubble("忽略二","云",true),three=new GroupQueue.Bubble("@鲸鲸 三","云",true);
+        ok(!q.receive(l,Arrays.asList(one,two),80),"require current preview");
+        ok(q.receive(l,Arrays.asList(one,two,three),120)&&l.lines.size()==2,"mention policy per line");
+        ok(q.issue(400).isEmpty(),"wait for burst");
+        GroupQueue.Call old=q.issue(1200).get(0);
+        q.append(l,Arrays.asList(new GroupQueue.Bubble("@鲸鲸 四","林",true)),0,1300);
+        ok(!q.finish(old,"旧答案",1600),"outdated response ignored");
+        GroupQueue.Call fresh=q.issue(2400).get(0);
+        ok(fresh.prompt.contains("四")&&!fresh.prompt.contains("二")&&fresh.prompt.contains("一"),"merged history scoped");
+        ok(q.finish(fresh,"新答案",2600),"new answer accepted");
+        q.list(l,"云：@鲸鲸 三",5,3000);ok(!l.dirty,"repeat update");
+        q.close();ok(q.next(q.groups.keySet())==null&&!q.finish(fresh,"旧",4000)&&l.lines.isEmpty(),"cancel pending");
+        q=new GroupQueue(ALL);l=q.groups.get(B.name);
+        q.append(l,Arrays.asList(one),0,0);ok(!l.pending(),"unmatched keyword");
+        q.append(l,Arrays.asList(new GroupQueue.Bubble("天气怎么样","云",true)),0,0);
+        GroupQueue.Call late=q.issue(900).get(0);
+        ok(!q.finish(late,"晚到",120000),"expired model");
+        l=q.groups.get(C.name);
+        q.append(l,Arrays.asList(new GroupQueue.Bubble("验证码","云",true)),0,0);ok(!l.pending(),"private codes dropped");
+        q.append(l,Arrays.asList(new GroupQueue.Bubble("文字","云",false)),0,0);ok(!l.pending(),"no own");
+        q.append(l,Arrays.asList(new GroupQueue.Bubble("文字","云",true)),0,1000);
+        GroupQueue.Call pending=q.issue(2000).get(0);
+        q.close();ok(!q.finish(pending,"消息",3000),"pause with worker");
+        q=new GroupQueue(ALL);l=q.groups.get(A.name);
+        q.list(l,"云：原来",0,30);
+        q.list(l,"云：@鲸鲸 新的",0,600);
+        ok(l.dirty&&l.delta==1,"silent group with changing preview");
+        ok(q.receive(l,Arrays.asList(new GroupQueue.Bubble("@鲸鲸 新的","云",true)),800),"verified muted group");
+        q.list(l,"云：@鲸鲸 新的",0,1000);
+        ok(!l.dirty,"no extra work for same preview");
+        try{new GroupQueue(Arrays.asList(A,A));throw new AssertionError();}catch(IllegalArgumentException expected){n++;}
+        try{new GroupQueue(Arrays.asList(rule("暂停",ChatRule.OFF)));throw new AssertionError();}catch(IllegalArgumentException expected){n++;}
+        try{new GroupQueue(Arrays.asList(A,B,C,rule("第四",ChatRule.ALL),rule("第五",ChatRule.ALL),rule("第六",ChatRule.ALL)));throw new AssertionError();}catch(IllegalArgumentException expected){n++;}
+    }
+    static ChatRule friend=new ChatRule("鲸友",false,"",ChatRule.ALL,"",ChatRule.DEFAULT,"");
+    static Screen single(){
+        Screen s=new Screen(friend.name,"已有文字");s.title.name=friend.name;return s;
+    }
+    static void direct(){
+        Screen header=single();header.title.name="";
+        header.r.pane=friend.name;
+        ok(new GroupPage(header.r,Collections.singleton(friend.name)).chat(friend),"accessibility pane title");
+        header.r.pane="";
+        header.r.hits.add(text(friend.name,180,381));
+        ok(!new GroupPage(header.r,Collections.singleton(friend.name)).chat(friend),"no message hit as title");
+        header.r.hits.add(text(friend.name,330,93));
+        ok(new GroupPage(header.r,Collections.singleton(friend.name)).chat(friend),"exact toolbar lookup");
+        header.r.hits.clear();
+        for(int top:new int[]{214,814}){
+            Screen moved=single();moved.title.name="";
+            moved.list.bounds.top=top;moved.back.bounds.set(0,top-130,119,top);
+            moved.r.hits.add(node("TextView",friend.name,433,top-92,636,top-38));
+            GroupPage checked=new GroupPage(moved.r,Collections.singleton(friend.name));
+            ok(checked.chat(friend)&&checked.backs==1&&checked.writable,"Reno Ace title above list "+top);
+            moved.r.hits.clear();moved.r.hits.add(text(friend.name,212,top+15));
+            ok(!new GroupPage(moved.r,Collections.singleton(friend.name)).chat(friend),"message hit blocked "+top);
+            moved.r.hits.clear();moved.r.hits.add(text(friend.name,197,top-43));
+            ok(!new GroupPage(moved.r,Collections.singleton(friend.name)).chat(friend),"overlap on list blocked");
+        }
+        Screen separate=single();separate.title.name="";
+        AccessibilityNodeInfo wrap=node("LinearLayout","",250,84,800,210);
+        AccessibilityNodeInfo nameNode=wrap.add(node("TextView",A.name,360,112,560,187));
+        wrap.add(node("TextView","（3）",570,110,668,186));
+        separate.r.hits.add(nameNode);
+        ok(new GroupPage(separate.r,Collections.singleton(A.name)).chat(A),"adjacent member count");
+        wrap.children.get(1).bounds.top=320;wrap.children.get(1).bounds.bottom=384;
+        ok(!new GroupPage(separate.r,Collections.singleton(A.name)).chat(A),"no body count");
+        header.r.description="当前所在页面,与"+friend.name+"的聊天";
+        GroupPage parsed=new GroupPage(header.r,Collections.singleton(friend.name));
+        ok(parsed.chat(friend)&&parsed.writable,"exact page accessibility label");
+        ok(!parsed.structural().contains(friend.name),"no text in structure counters");
+        header.r.description="当前所在页面,与"+friend.name+"同事的聊天";
+        ok(!new GroupPage(header.r,Collections.singleton(friend.name)).chat(friend),"partial name is no match");
+        header.title.name=friend.name;
+        ok(!new GroupPage(header.r,Collections.singleton(friend.name)).chat(friend),"conflicting page announcement");
+        header.title.name="";header.r.description="";
+        header.left(friend.name);
+        ok(!new GroupPage(header.r,Collections.singleton(friend.name)).chat(friend),"bubble never counts as title");
+        ok(new GroupPage(header.r,Collections.singleton(friend.name),friend.name).chat(friend),"exact system title");
+        header.title.name=A.name;
+        ok(!new GroupPage(header.r,new HashSet<>(Arrays.asList(A.name,friend.name)),friend.name).chat(friend),"conflicting titles");
+        Robot h=new Robot(Arrays.asList(friend));
+        Screen s=single();
+        h.stable(s.r);h.now+=16000;h.stable(s.r);
+        ok(h.d.started&&h.d.stay&&h.d.ready(h.page(s.r))&&h.q.issue(h.now).isEmpty(),"no historical message");
+        ok(h.taps==0,"no extra navigation");
+        s.left("新消息一");h.stable(s.r);h.now+=780;
+        GroupQueue.Call c=h.q.issue(h.now).get(0);
+        ok(!c.rule.group&&c.prompt.equals("新消息一"),"private prompt without avatar or sender");
+        ok(h.q.finish(c,"自动答一",h.now),"generation");
+        h.stable(s.r);
+        ok(h.fills==1&&h.clicks==1&&h.taps==1,"send once without leaving");
+        s.echo("自动答一");s.left("新消息二");h.stable(s.r);h.now+=800;
+        ok(h.d.stay&&h.taps==1&&h.d.ready(h.page(s.r)),"return to idle without back");
+        c=h.q.issue(h.now).get(0);ok(c.prompt.equals("新消息二"),"second without notification");
+        h.q.finish(c,"自动答二",h.now);h.stable(s.r);s.echo("自动答二");h.stable(s.r);
+        ok(h.clicks==2&&h.taps==2&&h.sent.size()==2&&h.d.stay,"two replies same window");
+        h.now+=9000;h.stable(s.r);
+        ok(h.q.issue(h.now).isEmpty(),"no loops");
+        h=new Robot(Arrays.asList(friend));s=single();s.title.name+="(32)";h.stable(s.r);
+        ok(!h.d.started&&h.taps==0,"same-name group rejected");
+        h=new Robot(Arrays.asList(friend));s=single();h.stable(s.r);
+        s.left("新一");h.stable(s.r);h.now+=1000;c=h.q.issue(h.now).get(0);
+        s.left("新二");h.stable(s.r);
+        ok(!h.q.finish(c,"旧回复",h.now),"discard in-flight stale reply");
+        h.now+=1000;c=h.q.issue(h.now).get(0);
+        ok(c.prompt.equals("新一\n新二"),"merge consecutive messages");
+        h.q.finish(c,"合并回复",h.now);h.show(s.r);
+        s.left("新三");h.show(s.r);ok(h.clicks==0&&h.erased==0,"first sample cannot send or erase");h.show(s.r);
+        ok(h.clicks==0&&h.d.awaitingClear&&!h.d.selected.pending(),"cannot send on changed chat");
+        h=new Robot(Arrays.asList(friend));s=single();h.stable(s.r);s.editor.name="自己输入";h.show(s.r);
+        ok(!h.d.ready(h.page(s.r))&&h.fills==0&&h.d.awaitingClear&&s.editor.name.equals("自己输入"),"never overwrite");
+        h=new Robot(Arrays.asList(friend));s=single();h.stable(s.r);s.list.children.clear();s.left("历史");h.stable(s.r);
+        ok(h.taps==0&&h.q.issue(8000).isEmpty()&&h.d.waitingPosition&&!h.d.ready(h.page(s.r)),"lost anchor freezes actions");
+        h=new Robot(Arrays.asList(friend));s=single();h.stable(s.r);s.title.name="别的聊天";h.stable(s.r);
+        ok(h.d.obscured>=0&&!h.d.ready(h.page(s.r))&&h.clicks==0,"unknown title freezes actions");
+        h=new Robot(Arrays.asList(friend,A));s=single();h.stable(s.r);
+        ok(h.d.started&&h.d.stay&&h.d.selected.rule==friend,"two targets start in private");
+        GroupQueue queue=h.q;GroupQueue.Lane person=queue.groups.get(friend.name);
+        queue.list(person,"内容",0,0);queue.list(person,"新消息",0,800);
+        ok(!person.dirty,"ignore hidden private preview");
+        queue.list(person,"下午好呀",0,1000);
+        ok(person.dirty&&queue.receive(person,Arrays.asList(new GroupQueue.Bubble("下午好呀","",true)),1040),"private list preview");
+        ok(queue.issue(1900).get(0).rule==friend,"mixed list keeps rule type");
+    }
+    static AccessibilityNodeInfo pairList(String personal,String group,int unread){
+        AccessibilityNodeInfo r=root(),items=list(r);
+        AccessibilityNodeInfo p=tile(items,friend.name,personal,unread==1?1:0);
+        p.children.get(1).name=personal;
+        tile(items,A.name,group,unread==2?1:0);
+        return r;
+    }
+    static void switchChats(){
+        Robot h=new Robot(Arrays.asList(friend,A));
+        Screen chat=single();
+        chat.editor.name="草稿";
+        h.stable(chat.r);
+        ok(h.d.awaitingClear&&h.taps==0&&h.fills==0,"no overwrite at launch");
+        chat.editor.name="";h.stable(chat.r);
+        ok(!h.d.awaitingClear&&h.d.stay&&h.d.ready(h.page(chat.r)),"automatic recovery after manual clear");
+        chat.left("今晚吃面吗");h.stable(chat.r);h.now+=1000;
+        GroupQueue.Call one=h.q.issue(h.now).get(0);
+        ok(one.rule==friend&&one.prompt.equals("今晚吃面吗"),"already open private first");
+        h.q.finish(one,"吃面",h.now);h.stable(chat.r);
+        ok(h.clicks==1&&h.taps==1,"one send");
+        chat.echo("吃面");h.show(chat.r);
+        h.stable(chat.r);h.now+=4000;h.stable(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.STAY&&h.taps==1,"stay in chat even with two selections");
+        ok(!h.d.signal(friend.name,false,"吃面",1,h.now),"same chat notification ignored");
+        ok(!h.d.signal("无关",false,"你好",2,h.now),"unselected notification ignored");
+        ok(!h.d.signal(A.name,true,"没提到我",3,h.now),"group trigger not met");
+        ok(!h.d.signal(A.name,true,"验证码",4,h.now),"private info never switches");
+        h.stable(chat.r);ok(h.taps==1&&h.d.returns==0,"no exit on noise");
+        chat.left("多加点醋");h.stable(chat.r);h.now+=1100;
+        GroupQueue.Call more=h.q.issue(h.now).get(0);
+        ok(more.rule==friend&&more.prompt.equals("多加点醋"),"second private no notification");
+        h.q.finish(more,"好的",h.now);h.stable(chat.r);h.show(chat.r);chat.echo("好的");h.stable(chat.r);
+        ok(h.clicks==2&&h.taps==2,"second reply stays");
+        ok(h.d.signal(A.name,true,"云： "+msg(A),5,h.now),"new group notification");
+        ok(!h.d.signal(A.name,true,"云： "+msg(A),5,h.now),"duplicate ignored");
+        h.stable(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.BACK&&h.d.returns==1,"leave only for other contact");
+        h.stable(pairList("好的",msg(A),2));
+        ok(h.d.selected.rule==A&&h.d.opens==1,"switch to group");
+        Screen group=new Screen(A.name,msg(A));h.stable(group.r);
+        h.now+=1200;GroupQueue.Call two=h.q.issue(h.now).get(0);
+        ok(two.rule==A&&!two.prompt.contains("吃面"),"isolated group prompt");
+        ok(h.d.signal(friend.name,false,"再来一碗",6,h.now),"queue incoming while generating");
+        h.stable(group.r);
+        ok(h.d.stay&&h.d.returns==1,"pending job can't be stolen");
+        h.q.finish(two,"群回复",h.now);h.stable(group.r);h.show(group.r);
+        group.echo("群回复");h.show(group.r);
+        ok(h.clicks==3&&h.d.phase==GroupDriver.Phase.STAY,"group send before switch");
+        h.stable(group.r);h.stable(pairList("再来一碗","群回复",1));
+        ok(h.d.selected.rule==friend,"return to private after new notification");
+        chat.left("再来一碗");h.stable(chat.r);
+        h.now+=1100;GroupQueue.Call three=h.q.issue(h.now).get(0);
+        ok(three.rule==friend&&three.prompt.equals("再来一碗"),"new private message only");
+        h.q.finish(three,"好呀",h.now);h.stable(chat.r);h.show(chat.r);
+        ok(h.sent.equals(Arrays.asList(friend.name+"/吃面",friend.name+"/好的",A.name+"/群回复",friend.name+"/好呀")),"private private group private");
+        chat.echo("好呀");h.stable(chat.r);h.stable(chat.r);
+        ok(h.d.verified==4&&h.d.arrived==2&&h.d.returns==2&&h.d.stay,"do not go back after final reply");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);
+        h.d.signal(A.name,true,msg(A),3,h.now);h.stable(chat.r);
+        h.stable(pairList("好的",msg(A),2));group=new Screen(A.name,"旧消息");h.stable(group.r);h.now+=2300;h.show(group.r);
+        ok(h.q.issue(h.now).isEmpty()&&h.clicks==0,"notification is only a hint until exact bubble");
+    }
+    static void launcher(){
+        for(int top:new int[]{214,814}){
+            Screen s=single();s.title.name="";s.list.bounds.top=top;
+            Set<String> names=new HashSet<>(Arrays.asList(friend.name,A.name));
+            String id=Policy.WECHAT+":id/obn",members=Policy.WECHAT+":id/obr";
+            AccessibilityNodeInfo label=node("TextView",friend.name,433,top-92,636,top-38);
+            label.viewId=id;s.r.views.put(id,Collections.singletonList(label));
+            ok(new GroupPage(s.r,names).chat(friend),"standalone chat heading "+top);
+            label.visible=false;ok(!new GroupPage(s.r,names).chat(friend),"hidden heading");label.visible=true;
+            label.window=8;ok(!new GroupPage(s.r,names).chat(friend),"other window");label.window=7;
+            label.pkg="alien";ok(!new GroupPage(s.r,names).chat(friend),"non WeChat");label.pkg=Policy.WECHAT;
+            label.password=true;ok(!new GroupPage(s.r,names).chat(friend),"protected label");label.password=false;
+            label.name=friend.name+"同事";s.title.name=friend.name;
+            ok(!new GroupPage(s.r,names).chat(friend),"wrong actual title cannot be overridden");
+            s.title.name="";label.name=A.name;
+            ok(!new GroupPage(s.r,names).chat(A),"plain group name cannot prove group");
+            AccessibilityNodeInfo count=node("TextView","(18)",646,top-90,722,top-40);count.viewId=members;
+            s.r.views.put(members,Collections.singletonList(count));
+            GroupPage page=new GroupPage(s.r,names);
+            ok(page.chat(A)&&!page.structural().contains(A.name),"separate group proof");
+            count.bounds.left=925;ok(!new GroupPage(s.r,names).chat(A),"unrelated group count");
+            label.name=friend.name;label.bounds.set(400,top+370,590,top+425);
+            ok(!new GroupPage(s.r,names).chat(friend),"name widget inside a message");
+        }
+        Screen s=single();
+        AccessibilityNodeInfo wide=s.list.add(node("FrameLayout","",0,1000,1080,1380));
+        wide.add(node("ImageView","",934,1000,1055,1121));
+        wide.add(node("TextView","长的回复",161,1000,895,1360));
+        GroupQueue.Bubble out=new GroupPage(s.r,Collections.singleton(friend.name)).last();
+        ok(out!=null&&!out.left&&out.text.equals("长的回复"),"wide bubble aligned to right avatar");
+        wide.add(node("ImageView","",15,1000,136,1121));
+        ok(new GroupPage(s.r,Collections.singleton(friend.name)).last()==null,"ambiguous avatars");
+    }
+    static void reroute(){
+        Robot h=new Robot(Arrays.asList(friend,A));Screen chat=single();h.stable(chat.r);
+        h.linkAvailable=true;
+        ok(!h.d.signal(A.name,true,"不要回复",10,h.now),"irrelevant never navigates");
+        h.stable(chat.r);ok(h.opened==0&&h.taps==0,"idle stays in place");
+        ok(h.d.signal(A.name,true,msg(A),11,h.now),"approved notification");
+        h.show(chat.r);ok(h.opened==1&&h.d.phase==GroupDriver.Phase.OPEN&&h.taps==0,"system chat entry preferred");
+        h.show(chat.r);ok(h.d.phase==GroupDriver.Phase.OPEN,"old window during transition");
+        Screen group=new Screen(A.name,msg(A));h.stable(group.r);h.now+=1000;
+        GroupQueue.Call job=h.q.issue(h.now).get(0);
+        ok(job.rule==A&&job.prompt.endsWith(msg(A))&&h.d.arrived==1,"message rechecked after direct open");
+        h.q.finish(job,"回复一",h.now);h.stable(group.r);h.show(group.r);
+        group.echo("回复一");h.stable(group.r);
+        ok(h.d.verified==1&&h.clicks==1&&h.d.returns==0,"direct chat send and stay");
+        h.linkAvailable=true;
+        h.d.signal(friend.name,false,"私聊新消息",12,h.now);h.stable(group.r);
+        chat.left("私聊新消息");h.stable(chat.r);h.now+=1000;
+        job=h.q.issue(h.now).get(0);
+        ok(h.opened==2&&job.rule==friend&&job.prompt.equals("私聊新消息"),"next trigger routes back");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);h.linkAvailable=true;
+        h.d.signal(A.name,true,msg(A),14,h.now);h.show(chat.r);
+        group=new Screen(A.name,"不同的消息");h.stable(group.r);h.now+=2400;h.stable(group.r);
+        ok(h.q.issue(h.now).isEmpty()&&h.fills==0,"navigation is never proof of message");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);h.linkAvailable=true;
+        h.d.signal(A.name,true,msg(A),15,h.now);h.show(chat.r);h.now+=2000;h.show(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.BACK&&h.d.returns==1,"unchanged chat after launch falls back once");
+        h.stable(chat.r);ok(h.d.returns==1,"no blind repeated back");
+        for(AccessibilityNodeInfo n:Arrays.asList(chat.r,chat.editor,chat.title,chat.back,chat.list))n.window=12;
+        h.now+=500;h.stable(chat.r);
+        ok(h.d.extraBacks==1&&h.d.returns==2,"verified stacked chat underneath");
+        h.stable(pairList("好的",msg(A),2));
+        ok(h.d.phase==GroupDriver.Phase.OPEN&&h.d.selected.rule==A,"list fallback target");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);
+        h.d.signal(A.name,true,msg(A),17,h.now);h.show(chat.r);
+        group=new Screen(A.name,msg(A));for(AccessibilityNodeInfo v:Arrays.asList(group.r,group.editor,group.title,group.back,group.list))v.window=17;
+        h.now+=500;h.stable(group.r);
+        ok(h.d.phase==GroupDriver.Phase.OPEN&&h.d.selected.rule==A&&h.d.returns==1,"back uncovered destination");
+        h=new Robot(Arrays.asList(friend,A));h.show(pairList("旧","旧",0));
+        h.linkAvailable=true;
+        ok(h.d.signal(friend.name,false,"新的",18,h.now),"eligible notification in list");
+        h.show(pairList("新的","旧",1));
+        ok(h.opened==1&&h.taps==0&&h.d.selected.rule==friend,"list can launch directly");
+    }
+    static void uncertain(){
+        Robot h=new Robot(Arrays.asList(friend,A));Screen chat=single();h.stable(chat.r);
+        chat.left("开始");h.stable(chat.r);h.now+=1000;
+        GroupQueue.Call job=h.q.issue(h.now).get(0);
+        h.q.finish(job,"本机回显未知",h.now);h.stable(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.VERIFY&&h.clicks==1,"click once");
+        chat.editor.name="";
+        chat.list.add(node("View","",500,1260,580,1320));
+        h.stable(chat.r);h.now+=2450;h.stable(chat.r);
+        ok(h.d.stay&&h.d.unconfirmed==1&&h.d.verified==0&&h.q.issue(h.now).isEmpty(),"no proof is not success");
+        chat.left("下一条");h.stable(chat.r);h.now+=1000;
+        job=h.q.issue(h.now).get(0);
+        ok(job.prompt.equals("下一条")&&h.clicks==1,"resume without replay after opaque echo");
+        h.q.finish(job,"下一条回复",h.now);h.stable(chat.r);h.show(chat.r);
+        ok(h.clicks==2&&h.d.phase==GroupDriver.Phase.VERIFY,"continue to second send");
+        h.linkAvailable=true;h.d.signal(A.name,true,msg(A),23,h.now);
+        chat.editor.name="";h.stable(chat.r);h.now+=2500;h.stable(chat.r);h.show(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.OPEN&&h.opened==1&&h.clicks==2,"queued group after uncertain echo");
+    }
+    static void firstNotice(){
+        Robot h=new Robot(Arrays.asList(friend,A));
+        h.linkAvailable=true;
+        ok(!h.d.firstNotice(h.now)&&h.opened==0&&h.taps==0,"park without old launch");
+        ok(!h.d.signal("无关",false,"消息",20,h.now)&&!h.d.firstNotice(h.now),"unselected cannot start");
+        ok(!h.d.signal(A.name,true,"没有提及",20,h.now)&&!h.d.firstNotice(h.now),"rule checked on first notice");
+        ok(h.d.signal(friend.name,false,"新私聊",21,h.now)&&h.d.firstNotice(h.now),"entry without a prior chat");
+        ok(h.d.phase==GroupDriver.Phase.OPEN&&h.opened==1&&h.q.issue(h.now+5000).isEmpty(),"no model until target verified");
+        Screen chat=single();chat.left("新私聊");
+        h.stable(chat.r);h.stable(chat.r);h.now+=1080;
+        GroupQueue.Call job=h.q.issue(h.now).get(0);
+        ok(h.d.started&&h.d.ready(h.page(chat.r))&&job.prompt.equals("新私聊"),"read only matching latest bubble");
+        h.q.finish(job,"回答",h.now);h.stable(chat.r);h.show(chat.r);chat.echo("回答");h.stable(chat.r);
+        ok(h.d.verified==1&&h.clicks==1&&h.d.stay&&h.d.returns==0,"first verified send stays");
+        h.linkAvailable=true;
+        ok(h.d.signal(A.name,true,msg(A),22,h.now),"new approved peer notification");
+        h.show(chat.r);Screen group=new Screen(A.name,msg(A));h.stable(group.r);h.now+=1000;
+        job=h.q.issue(h.now).get(0);
+        ok(job.rule==A&&h.opened==2,"first notification to group notification");
+        h.q.finish(job,"群回答",h.now);h.stable(group.r);h.show(group.r);group.echo("群回答");h.stable(group.r);
+        ok(h.clicks==2&&h.d.verified==2&&h.d.stay,"two conversations, two replies");
+        h=new Robot(Arrays.asList(friend));
+        h.linkAvailable=true;
+        ok(h.d.signal(friend.name,false,"单会话首条",1,h.now)&&h.d.firstNotice(h.now),"one private permitted");
+        chat=single();chat.title.name="";chat.left("单会话首条");
+        h.stable(chat.r);h.now+=8500;h.show(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.LIST&&!h.d.started&&h.q.issue(h.now).isEmpty()&&h.fills==0&&!h.q.groups.get(friend.name).dirty,"hidden title cancels navigation without sending");
+        h=new Robot(Arrays.asList(friend,A));
+        h.linkAvailable=true;chat=single();chat.title.name="";chat.send.visible=false;
+        h.stable(chat.r);h.d.signal(A.name,true,msg(A),5,h.now);h.show(chat.r);
+        ok(h.opened==1&&h.d.phase==GroupDriver.Phase.OPEN&&h.fills==0,"unidentified chat allows only fresh trusted navigation");
+        h=new Robot(Arrays.asList(friend,A));
+        h.linkAvailable=true;chat=single();chat.title.name="";chat.send.visible=false;chat.editor.name="草稿";
+        h.stable(chat.r);h.d.signal(A.name,true,msg(A),6,h.now);h.show(chat.r);
+        ok(h.opened==0&&h.taps==0,"no switch from unknown chat with a draft");
+        h=new Robot(Arrays.asList(friend,A));
+        h.linkAvailable=true;h.d.signal(friend.name,false,"过期入口",26,h.now);
+        ok(!h.d.firstNotice(h.now+16000)&&h.opened==0,"stale first notification discarded");
+        h=new Robot(Arrays.asList(friend,A));
+        h.d.signal(friend.name,false,"失效入口",26,h.now);
+        ok(!h.d.firstNotice(h.now)&&h.taps==0&&h.q.issue(h.now+1000).isEmpty(),"no blind fallback from app");
+    }
+    static void scrolling(){
+        List<String> old=Arrays.asList("a","b","c","d","e","f","g","h","R1");
+        List<String> cropped=Arrays.asList("","b","c","d","e","f","g","h","R1");
+        ok(GroupDriver.overlap(old,cropped)==9&&GroupDriver.sameEnd(old,cropped),"9 to 9 first row cropped, no new text");
+        ok(GroupDriver.overlap(cropped,old)==9,"9 to 9 top row restored");
+        ok(GroupDriver.overlap(old,Arrays.asList("","c","d","e","f","g","h","R1","L2"))==8,"top clipped while next arrives");
+        ok(GroupDriver.overlap(old,Arrays.asList("x","","b","c","d","e","f","g","h","R1","L2"))==10,"9 to 11 visible rows");
+        ok(GroupDriver.overlap(old,Arrays.asList("g","h","R1","L2","L3"))==3,"one jump with two new bubbles");
+        ok(GroupDriver.overlap(old,Arrays.asList("R1","L2"))<0,"single phrase is insufficient after a scroll");
+        ok(GroupDriver.overlap(old,Arrays.asList("x","y","g","h","R1","L2"))<0,"multiple internal rows changed");
+        ok(GroupDriver.overlap(old,Arrays.asList("h","R1","h","R1","L2"))<0,"repeated anchor");
+        ok(GroupDriver.overlap(old,Arrays.asList("","b","c","d","e","f","g","h","R2"))<0,"changed outbound is not a crop");
+        ok(GroupDriver.overlap(old,Arrays.asList("","b","c","d","x","f","g","h","R1"))<0,"middle replacement blocked");
+        ok(GroupDriver.overlap(Arrays.asList("a","b","b"),Arrays.asList("b","b","L2"))<0,"identical short tail blocked");
+        for(int size=4;size<=14;size++){
+            ArrayList<String> left=new ArrayList<>();
+            for(int i=0;i<size;i++)left.add("r"+i);
+            for(int dropped=0;dropped<size-2;dropped++){
+                ArrayList<String> view=new ArrayList<>(left.subList(dropped,size));
+                view.set(0,"");
+                int boundary=view.size();
+                ok(GroupDriver.overlap(left,view)==boundary,"clipped viewport has no new message");
+                view.add("newA");view.add("newB");
+                ok(GroupDriver.overlap(left,view)==boundary,"only two appended after cropped row");
+            }
+        }
+        Robot h=new Robot(Arrays.asList(friend,A));
+        Screen chat=single();chat.left("历史一");chat.left("历史二");chat.left("历史三");h.stable(chat.r);
+        chat.left("第一句");h.stable(chat.r);h.now+=1000;
+        GroupQueue.Call job=h.q.issue(h.now).get(0);
+        h.q.finish(job,"答第一句",h.now);h.stable(chat.r);h.show(chat.r);chat.echo("答第一句");h.stable(chat.r);
+        chat.list.children.get(0).children.clear();
+        h.stable(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.STAY&&h.clicks==1&&h.d.verified==1&&h.q.issue(h.now).isEmpty(),"cropped after real submit remains idle");
+        chat.list.children.remove(0);chat.list.children.get(0).children.clear();
+        chat.list.add(node("TextView","上午 10:15",430,1500,650,1600));
+        chat.left("第二句");h.stable(chat.r);h.now+=1000;
+        job=h.q.issue(h.now).get(0);
+        ok(job.prompt.equals("第二句")&&h.taps==1,"time divider does not swallow new text");
+        h.q.finish(job,"答第二句",h.now);h.stable(chat.r);h.show(chat.r);chat.echo("答第二句");h.stable(chat.r);
+        ok(h.clicks==2&&h.d.verified==2&&h.d.returns==0&&h.d.stay,"two echoes after movement, no list");
+        h.linkAvailable=true;h.d.signal(A.name,true,msg(A),77,h.now);
+        h.stable(chat.r);Screen group=new Screen(A.name,msg(A));h.stable(group.r);
+        h.now+=1000;job=h.q.issue(h.now).get(0);
+        ok(job.rule==A&&h.opened==1,"queued group remains available after scroll");
+        Screen clock=single();clock.list.add(node("TextView","10:15",190,1670,356,1730));
+        ok(h.page(clock.r).last().text.equals("10:15"),"a left-hand time is still a message");
+    }
+    static void recovery(){
+        Robot h=new Robot(Arrays.asList(friend,A));Screen chat=single();h.stable(chat.r);
+        h.now+=7200000;h.stable(chat.r);
+        ok(h.d.stay&&h.d.ready(h.page(chat.r))&&h.taps==0,"two hours idle has no reply timeout");
+        String id=Policy.WECHAT+":id/obn";
+        chat.title.viewId=id;chat.r.views.put(id,Collections.singletonList(chat.title));
+        chat.title.name="对方正在输入…";h.stable(chat.r);
+        ok(h.d.titleHolds==1&&h.d.obscured>=0&&h.d.stay&&h.page(chat.r).conflicting,"visible replacement title");
+        ok(!h.d.ready(h.page(chat.r))&&h.d.waiting().equals("等标题恢复"),"no model while waiting");
+        h.now+=10500;h.stable(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.STAY&&h.taps==0&&h.fills==0,"no expiry in same chat");
+        chat.left("等我一下");chat.title.name=friend.name;h.show(chat.r);
+        ok(h.d.titleRestores==0&&!h.d.ready(h.page(chat.r)),"one frame cannot resume");
+        h.show(chat.r);h.now+=900;
+        ok(h.d.ready(h.page(chat.r))&&h.d.titleRestores==1,"two confirmed frames resume");
+        GroupQueue.Call job=h.q.issue(h.now).get(0);
+        ok(job.prompt.equals("等我一下"),"only new message after transient label");
+        h.q.finish(job,"好的",h.now);h.stable(chat.r);h.show(chat.r);chat.echo("好的");h.stable(chat.r);
+        ok(h.d.verified==1&&h.clicks==1,"reply after title recovers");
+        chat.title.name="";h.stable(chat.r);h.linkAvailable=true;
+        ok(h.d.signal(A.name,true,msg(A),31,h.now),"can queue another chat while waiting");
+        h.stable(chat.r);ok(h.opened==0&&h.taps==1,"no switching while obscured");
+        chat.title.name=friend.name;h.stable(chat.r);
+        ok(h.opened==1&&h.d.selected.rule==A&&h.d.titleRestores==2,"start switch only after restore");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);
+        chat.left("待生成");h.stable(chat.r);h.now+=950;job=h.q.issue(h.now).get(0);
+        chat.title.name="未知";h.stable(chat.r);h.now+=6300;h.show(chat.r);
+        ok(!h.q.finish(job,"不能发送",h.now)&&h.fills==0,"discard stale job while obscured");
+        chat.title.name=friend.name;h.stable(chat.r);h.stable(chat.r);
+        ok(h.d.ready(h.page(chat.r))&&h.taps==0&&h.q.issue(h.now).isEmpty(),"do not replay after recovery");
+        chat.title.name="暂时看不到";h.show(chat.r);chat.left("旧消息");h.now+=300001;
+        chat.title.name=friend.name;h.stable(chat.r);h.now+=1000;
+        ok(h.d.stay&&h.q.issue(h.now).isEmpty(),"long gap takes fresh baseline");
+        chat.left("真正新消息");h.stable(chat.r);h.now+=1000;
+        ok(h.q.issue(h.now).get(0).prompt.equals("真正新消息"),"new messages still work after five minutes");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);
+        chat.title.name="";h.stable(chat.r);chat.title.name=A.name+" (3)";h.show(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.STOP&&h.taps==0,"different confirmed receiver stays blocked");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);
+        chat.title.name="";h.stable(chat.r);chat.title.name=friend.name;chat.editor.name="手写";h.show(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.STOP&&h.fills==0,"draft remains untouched");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);
+        chat.title.name="";h.stable(chat.r);chat.title.name=friend.name;chat.r.window=19;h.show(chat.r);
+        ok(h.d.phase==GroupDriver.Phase.STOP&&h.fills==0,"no resuming on a new window");
+        h=new Robot(Arrays.asList(friend,A));chat=single();chat.left("可见二");h.stable(chat.r);
+        Screen past=single();past.list.children.clear();past.left("历史一");past.left("历史二");
+        h.stable(past.r);h.now+=9500;h.stable(past.r);
+        ok(h.d.waitingPosition&&h.d.stay&&h.q.issue(h.now).isEmpty()&&h.d.anchorLost==1,"no generation from history");
+        h.stable(chat.r);ok(h.d.ready(h.page(chat.r))&&!h.d.waitingPosition&&h.d.positionRestores==1,"return to last visible bubbles");
+        chat.left("回来后的文字");h.stable(chat.r);h.now+=900;
+        ok(h.q.issue(h.now).get(0).prompt.equals("回来后的文字"),"only new text after restoring position");
+        h=new Robot(Arrays.asList(friend,A));chat=single();h.stable(chat.r);
+        GroupPage partial=h.page(chat.r);partial.incomplete=true;h.d.step(partial,h.now);h.now+=4000;h.d.step(partial,h.now);
+        ok(h.d.stay&&h.d.obscured>=0&&!h.d.ready(partial),"partial same window does not close activity");
+        h.stable(chat.r);ok(h.d.ready(h.page(chat.r))&&h.d.titleRestores==1,"partial window recovered");
+    }
+    static void reflow(){
+        Robot h=new Robot();Screen s=h.openReady();s.editor.bounds.top=2133;
+        h.stable(s.r);ok(h.d.phase==GroupDriver.Phase.FILLED&&h.fills==1,"fill once");
+        AccessibilityNodeInfo leaf=s.list.children.get(0).children.get(1);
+        s.editor.bounds.top=2085;leaf.bounds.set(177,2016,567,2124);
+        h.show(s.r);
+        ok(h.d.layoutWait&&h.d.phase==GroupDriver.Phase.FILLED&&h.clicks==0&&h.page(s.r).last()==null,"48px reflow hides last bubble");
+        h.now+=800;h.show(s.r);ok(h.clicks==0,"never send through occluded bubble");
+        leaf.bounds.set(177,1922,567,2030);h.show(s.r);ok(h.clicks==0,"one restored frame insufficient");
+        h.show(s.r);
+        ok(h.clicks==1&&h.fills==1&&h.d.resizeRestores==1,"send after two stable frames");
+        s.echo("答复一");h.stable(s.r);
+        ok(h.d.phase==GroupDriver.Phase.STAY&&h.d.verified==1,"back to listening after resize");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.editor.bounds.top-=48;h.show(s.r);
+        ok(h.clicks==0&&h.d.layoutWait,"notice height change before clicking");
+        s.editor.bounds.top-=48;h.show(s.r);ok(h.clicks==0,"moving footer cannot be clicked");
+        h.show(s.r);ok(h.clicks==1&&h.fills==1,"one click once settled");
+        h=new Robot();s=h.openReady();h.stable(s.r);
+        s.title.name="";h.show(s.r);ok(h.d.layoutWait&&h.clicks==0,"title missing while text present");
+        s.title.name=A.name+" (23)";h.stable(s.r);
+        ok(h.d.phase==GroupDriver.Phase.VERIFY&&h.clicks==1,"title reload requires recheck");
+        s.title.name="";s.echo("答复一");h.show(s.r);
+        ok(h.d.phase==GroupDriver.Phase.VERIFY&&h.clicks==1,"title absence after click does not retry");
+        s.title.name=A.name+" (23)";h.stable(s.r);
+        ok(h.d.verified==1&&h.clicks==1,"verify after title recovery");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.editor.bounds.top-=48;h.show(s.r);
+        h.refuseErase=true;s.left("@鲸鲸 最新");h.show(s.r);
+        ok(h.d.awaitingClear&&h.erased==1&&h.clicks==0&&s.editor.name.equals("答复一"),"refused rollback leaves exact draft, do not submit");
+        h.now+=120000;h.stable(s.r);
+        ok(h.d.awaitingClear&&h.d.stay&&h.taps==1&&h.q.issue(h.now).isEmpty(),"manual review has no timeout");
+        s.editor.name="";h.stable(s.r);
+        ok(!h.d.awaitingClear&&h.d.stay&&h.q.issue(h.now+1000).isEmpty(),"manual clear takes fresh baseline");
+        s.left("@鲸鲸 新一轮");h.stable(s.r);h.now+=1000;
+        GroupQueue.Call job=h.q.issue(h.now).get(0);
+        ok(job.prompt.endsWith("新一轮")&&!job.prompt.contains("最新"),"no replay after manual clear");
+        h.q.finish(job,"新的答复",h.now);h.stable(s.r);h.show(s.r);
+        ok(h.fills==2&&h.clicks==1,"send new message only");
+        h=new Robot();s=h.openReady();h.stable(s.r);leaf=s.list.children.get(0).children.get(1);
+        leaf.bounds.set(177,2070,567,2178);h.stable(s.r);h.now+=11000;h.show(s.r);
+        ok(h.d.awaitingClear&&h.d.cancelledDrafts==1&&h.clicks==0,"irrecoverable reflow cancels only this attempt");
+        leaf.bounds.set(177,431,567,510);h.stable(s.r);
+        ok(h.clicks==0&&h.d.stay&&s.editor.name.equals("答复一"),"late reappearance cannot submit stale draft");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.editor.name+=" ";h.show(s.r);
+        ok(h.d.awaitingClear&&h.clicks==0&&s.editor.name.endsWith(" "),"space edit cannot be trimmed into a match");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.editor.bounds.top-=48;h.show(s.r);
+        s.title.name=B.name+" (23)";h.stable(s.r);
+        ok(h.d.phase==GroupDriver.Phase.STOP&&h.clicks==0,"no click in different contact during reflow");
+        h=new Robot(Arrays.asList(friend,A));s=single();s.editor.name=" ";h.stable(s.r);
+        ok(h.d.awaitingClear&&h.fills==0,"space-only draft respected");
+    }
+    static void rollback(){
+        for(int variant=0;variant<12;variant++){
+            Robot h=new Robot();Screen s=h.openReady();
+            s.editor.bounds.top=2133;h.stable(s.r);
+            if(variant==9){
+                h.show(s.r);h.now+=8100;h.show(s.r);
+                ok(h.clicks==1&&h.erased==0&&h.d.unconfirmed==1,"never erase after any send attempt");continue;
+            }
+            s.editor.bounds.top=2085;
+            AccessibilityNodeInfo incoming=s.list.children.get(0).children.get(1);
+            incoming.bounds.set(177,2016,567,2124);
+            h.stable(s.r);ok(h.erased==0&&h.clicks==0,"give resize time to recover");
+            switch(variant){
+                case 1:s.editor.name+=" ";break;
+                case 2:s.editor.name="自己重写";break;
+                case 3:s.title.name=B.name+" (23)";break;
+                case 4:s.title.visible=false;break;
+                case 5:s.editor.viewId="changed";break;
+                case 6:h.q.close();break;
+                case 7:h.refuseErase=true;break;
+                case 8:s.editor.enabled=false;break;
+                case 10:s.r.window=38;break;
+                case 11:s.editor.name="";break;
+                default:break;
+            }
+            String old=s.editor.name;h.now+=2800;h.show(s.r);
+            if(variant==0){
+                ok(h.erased==1&&s.editor.name.isEmpty()&&h.clicks==0&&h.d.awaitingClear,"clear only unchanged owned text");
+                ok(h.d.retracted==0&&!h.d.ready(h.page(s.r)),"wait for real empty field");
+                s.editor.bounds.top=2133;
+                incoming.bounds.set(177,1820,567,1920);h.stable(s.r);
+                ok(h.d.retracted==1&&h.erased==1&&!h.d.awaitingClear&&h.q.issue(h.now+1200).isEmpty(),"confirmed clean, no old replay");
+                s.left("@鲸鲸 下一条");h.stable(s.r);h.now+=1000;
+                List<GroupQueue.Call> work=h.q.issue(h.now);
+                ok(work.size()==1&&work.get(0).prompt.endsWith("下一条"),"accept next message after cleanup");
+                h.q.finish(work.get(0),"继续",h.now);h.stable(s.r);h.show(s.r);
+                ok(h.clicks==1&&h.erased==1&&h.fills==2,"next answer can send normally");
+            }else{
+                h.now+=8500;h.stable(s.r);
+                ok(h.erased==(variant==7?1:0)&&h.clicks==0&&s.editor.name.equals(old),"never touch uncertain draft "+variant);
+            }
+        }
+        Robot h=new Robot();Screen s=h.openReady();h.stable(s.r);
+        s.left("@鲸鲸 其他问题");h.stable(s.r);h.stable(s.r);h.now+=1200;
+        List<GroupQueue.Call> updated=h.q.issue(h.now);
+        ok(h.erased==1&&h.clicks==0&&updated.size()==1&&updated.get(0).prompt.endsWith("其他问题")
+                &&!updated.get(0).prompt.contains(msg(A)),"new arrival while filled, retain only the new message");
+        h=new Robot();s=h.openReady();s.editor.name="答复一";h.stable(s.r);h.now+=20000;h.stable(s.r);
+        ok(h.fills==0&&h.erased==0&&s.editor.name.equals("答复一"),"same content before filling not owned");
+        h=new Robot();s=h.openReady();h.stable(s.r);s.editor.bounds.top-=48;h.show(s.r);
+        s.editor.name+="，我改了";h.show(s.r);s.editor.name="答复一";h.now+=8300;h.show(s.r);
+        ok(h.erased==0&&h.clicks==0,"once edited the draft remains unowned even after reverting");
+    }
+    static void longDraft(){
+        String answer=String.join("，",Collections.nCopies(15,"这里是一段多行回复测试"));
+        for(int variation=0;variation<7;variation++){
+            Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
+            s.left("很久前");s.left("旧气泡");s.left("第一件事");s.echo("第一件答复");
+            h.stable(s.r);s.left("第二件事");h.stable(s.r);h.now+=910;
+            GroupQueue.Call job=h.q.issue(h.now).get(0);h.q.finish(job,answer,h.now);h.show(s.r);
+            ok(h.fills==1&&s.editor.name.equals(answer),"long draft complete before resizing");
+            s.editor.bounds.top=1600;s.list.bounds.bottom=1580;
+            s.list.children.get(4).bounds.set(600,1070,990,1146);
+            if(variation==5||variation==6){
+                AccessibilityNodeInfo last=s.list.children.get(s.list.children.size()-1).children.get(1);
+                last.bounds.set(177,1510,567,1632);
+                if(variation==6)last.name="不同内容";
+                h.now+=700;h.stable(s.r);
+                ok(h.requests==(variation==5?1:0)&&h.clicks==0,"only request the original partly clipped row once");
+                if(variation==5){
+                    last.bounds.set(177,1370,567,1470);h.stable(s.r);
+                    ok(h.clicks==1&&h.fills==1,"re-shown tail permits just one submit");
+                }
+                continue;
+            }
+            // Two previously visible headers are recycled. The bottom three
+            // rows including our earlier response still match exactly.
+            s.list.children.get(0).children.get(1).name="上边界甲";
+            s.list.children.get(1).children.get(1).name="上边界乙";
+            if(variation==1)s.left("新消息");
+            if(variation==2)s.list.children.get(s.list.children.size()-2).name="不同回显";
+            if(variation==3)s.editor.name+="字";
+            if(variation==4)s.title.name=A.name+" (3)";
+            h.show(s.r);ok(h.clicks==0,"first frame cannot click");
+            s.list.children.get(0).children.get(1).name="上边界再次变化";
+            h.show(s.r);
+            if(variation==0){
+                ok(h.clicks==1&&h.d.reanchored==1&&h.fills==1,"recover long text despite reflow above");
+                s.editor.bounds.top=2120;s.list.bounds.bottom=2080;
+                s.list.children.get(0).children.get(1).name="还原甲";
+                s.list.children.get(1).children.get(1).name="还原乙";
+                s.echo(answer);h.stable(s.r);
+                ok(h.d.verified==1&&h.clicks==1,"verify long echo after rows expand");
+            }else ok(h.clicks==0&&h.fills==1,"never send on conflict "+variation);
+        }
+    }
+    static void keyboard(){
+        Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
+        h.stable(s.r);
+        s.list.bounds.bottom=1006;s.editor.bounds.set(130,1029,842,1137);
+        h.stable(s.r);
+        ok(h.d.phase==GroupDriver.Phase.STAY&&h.d.waitingKeyboard&&h.d.waiting().equals("请收起键盘"),"keyboard no longer stops the session");
+        ok(h.fills==0&&h.clicks==0&&!h.d.ready(h.page(s.r)),"untagged high editor is never approved");
+        s.editor.viewId="com.tencent.mm:id/bkk";h.stable(s.r);
+        ok(h.d.ready(h.page(s.r))&&!h.d.waitingKeyboard,"confirmed raised footer");
+        s.editor.bounds.top=830;h.stable(s.r);
+        ok(h.d.waitingKeyboard&&!h.d.ready(h.page(s.r)),"even correct ID must align with list");
+        s.editor.bounds.set(130,2133,842,2241);s.list.bounds.bottom=2115;h.stable(s.r);
+        ok(h.d.ready(h.page(s.r))&&h.q.issue(h.now+1000).isEmpty(),"collapse keyboard no replay");
+        s.left("来信");h.stable(s.r);h.now+=900;GroupQueue.Call job=h.q.issue(h.now).get(0);
+        h.q.finish(job,"答复",h.now);h.show(s.r);
+        s.list.bounds.bottom=1006;s.editor.bounds.set(130,1029,842,1137);
+        s.send.bounds.set(888,1020,1060,1140);
+        h.show(s.r);ok(h.d.layoutWait&&h.clicks==0,"re-check raised footer on send");
+        h.show(s.r);ok(h.clicks==1&&h.fills==1,"raised keyboard single click");
+        h=new Robot(Arrays.asList(friend,A));s=single();h.stable(s.r);
+        s.list.bounds.bottom=1006;s.editor.bounds.set(130,1029,842,1137);h.show(s.r);
+        s.editor.name="我的输入";h.stable(s.r);
+        s.editor.bounds.set(130,2133,842,2241);s.list.bounds.bottom=2115;h.stable(s.r);
+        ok(h.d.awaitingClear&&h.clicks==0&&s.editor.name.equals("我的输入"),"draft kept on keyboard collapse");
+        s.editor.name="";h.stable(s.r);
+        ok(h.d.stay&&!h.d.awaitingClear&&h.q.issue(h.now+1200).isEmpty(),"no late auto-send");
+        h=new Robot(Arrays.asList(friend,A));s=single();h.stable(s.r);
+        h.d.signal(A.name,true,msg(A),5,h.now);h.show(s.r);h.now+=8000;h.show(s.r);
+        ok(h.d.phase==GroupDriver.Phase.LIST&&h.taps==1&&h.q.issue(h.now).isEmpty(),"back timeout never repeats the navigation");
+        h.stable(s.r);ok(h.d.stay&&h.taps==1&&h.clicks==0,"monitor same chat again without sending");
+    }
+    static void cards(){
+        List<ChatRule> five=Arrays.asList(A,B,C,friend,rule("第五",ChatRule.ALL));
+        GroupQueue fiveLanes=new GroupQueue(five);
+        ok(fiveLanes.groups.size()==5&&FollowState.authorized(FollowState.scope(five),five),"five selected");
+        ok(!FollowState.authorized(FollowState.scope(ALL),five),"a larger selection needs fresh consent");
+        ArrayList<ChatRule> six=new ArrayList<>(five);six.add(rule("第六",0));
+        ok(FollowState.scope(six).isEmpty(),"sixth selection rejected");
+        for(ChatRule c:five)fiveLanes.append(fiveLanes.groups.get(c.name),Arrays.asList(new GroupQueue.Bubble(msg(c),"云",true)),0,5);
+        List<GroupQueue.Call> calls=fiveLanes.issue(1000);
+        ok(calls.size()==5,"independent generation for five");
+        for(GroupQueue.Call job:calls)fiveLanes.finish(job,"答"+job.rule.name,1500);
+        for(ChatRule c:five)ok(fiveLanes.groups.get(c.name).answer.equals("答"+c.name),"isolated responses");
+        for(int variant=0;variant<9;variant++){
+            Robot h=new Robot(Arrays.asList(friend,A));
+            Screen first=new Screen(A.name,"历史");h.stable(first.r);
+            first.left(msg(A));h.stable(first.r);h.now+=1000;
+            GroupQueue.Call job=h.q.issue(h.now).get(0);h.q.finish(job,"群聊答复",h.now);
+            h.stable(first.r);h.show(first.r);first.echo("群聊答复");h.stable(first.r);
+            h.linkAvailable=true;h.d.signal(friend.name,false,"来私聊",12,h.now);h.stable(first.r);
+            Screen card=single();card.left("来私聊");card.list.bounds.top=814;card.title.bounds.set(410,722,620,776);
+            card.back.bounds.set(0,684,180,814);
+            if(variant==8){card.list.bounds.top=214;card.title.bounds.set(410,122,620,176);card.back.bounds.set(0,84,180,214);}
+            h.stable(card.r);h.now+=1000;job=h.q.issue(h.now).get(0);
+            h.q.finish(job,"私聊答复",h.now);h.stable(card.r);h.show(card.r);card.echo("私聊答复");h.stable(card.r);
+            ok(h.d.verified==2&&h.d.underCard.rule==A&&h.d.returns==0,"no idle card exit");
+            h.linkAvailable=true;
+            String back="@鲸鲸 该回来了";
+            h.d.signal(A.name,true,back,13,h.now);h.show(card.r);
+            ok(variant==8?h.d.links==2&&h.d.returns==0:h.d.cardBacks==1&&h.opened==1&&h.d.phase==GroupDriver.Phase.BACK,"pop raised card only");
+            first.left(variant==2?"@鲸鲸 这是不同的消息":back);
+            if(variant!=0){
+                first.title.visible=false;first.title.viewId="com.tencent.mm:id/obn";
+                first.r.views.put(first.title.viewId,Collections.singletonList(first.title));
+                first.r.hits.add(first.title);
+            }
+            if(variant==3)first.list.children.get(1).children.get(1).name="气泡不一致";
+            if(variant==4)first.title.name="另一个人";
+            if(variant==5)first.editor.name="未发草稿";
+            if(variant==6)first.list.children.get(2).name="另一段回显";
+            if(variant==7)first.r.description="当前所在页面,与另一个人的聊天";
+            h.stable(first.r);h.stable(first.r);h.stable(first.r);h.now+=1200;
+            List<GroupQueue.Call> jobs=h.q.issue(h.now);
+            if(variant>=2&&variant<8){
+                ok(jobs.isEmpty()&&h.clicks==2&&h.fills==2,"no return on conflicting evidence "+variant);
+                h.now+=8600;h.show(first.r);
+                ok(h.d.phase!=GroupDriver.Phase.STOP&&h.clicks==2,"navigation miss leaves monitor armed");continue;
+            }
+            ok(jobs.size()==1&&jobs.get(0).rule==A&&jobs.get(0).prompt.endsWith(back),"A to B to A only new input "+variant);
+            ok(h.d.returnProofs==(variant==0?0:1),"return evidence counted separately");
+            h.q.finish(jobs.get(0),"回来啦",h.now);h.stable(first.r);h.show(first.r);
+            ok(h.clicks==3&&h.d.phase==GroupDriver.Phase.VERIFY,"return send once");
+            first.echo("回来啦");h.stable(first.r);
+            ok(h.d.verified==3&&h.d.stay,"wait after rejoining first chat");
+            first.left("@鲸鲸 还有呢");h.stable(first.r);h.now+=900;
+            ok(h.q.issue(h.now).size()==1&&h.clicks==3,"same chat still accepts subsequent input");
+        }
+    }
+    static final class Touch implements TouchMode.Host {
+        boolean enabled,region,deny,failEnable,failRegion,failClear;
+        int toggles;
+        public boolean exploring(){return enabled;}
+        public boolean supported(){return !deny;}
+        public void request(boolean on){enabled=on;toggles++;if(on&&failEnable)throw new IllegalStateException();}
+        public void direct(boolean on){region=on;if(on?failRegion:failClear)throw new IllegalStateException();}
+    }
+    static void trial(){
+        Touch a=new Touch();a.enabled=true;TouchMode t=new TouchMode(a);
+        ok(!t.begin(0)&&a.toggles==0,"never change other readers");
+        a.enabled=false;a.deny=true;ok(!t.begin(0)&&a.toggles==0,"missing capability");
+        a.deny=false;ok(t.begin(0)&&!t.begin(100),"single request");
+        ok(t.tick(120,true)&&a.region,"ordinary touch requested");
+        ok(t.tick(14999,true)&&a.enabled,"still owned");
+        ok(!t.tick(15000,true)&&!a.region&&!a.enabled&&a.toggles==2,"deadline");
+        t.release();ok(a.toggles==2,"idempotent");
+        a=new Touch();t=new TouchMode(a);t.begin(0);t.tick(10,true);
+        ok(!t.tick(300,false)&&!a.enabled&&!a.region,"leaving app");
+        a=new Touch();a.failEnable=true;t=new TouchMode(a);
+        ok(!t.begin(0)&&!a.enabled&&!t.owns(),"exception while requesting");
+        a=new Touch();a.failRegion=true;t=new TouchMode(a);t.begin(0);
+        ok(!t.tick(100,true)&&!a.region&&!a.enabled,"exception in region");
+        a=new Touch();a.failClear=true;t=new TouchMode(a);t.begin(0);t.tick(100,true);t.release();
+        ok(t.failed&&!a.enabled&&!t.owns(),"always release after error");
+        a=new Touch();t=new TouchMode(a);t.begin(0);a.enabled=false;
+        ok(!t.tick(3000,true)&&!t.owns(),"timeout before activation");
+    }
+    public static void main(String[] args){
+        three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
+    }
+}

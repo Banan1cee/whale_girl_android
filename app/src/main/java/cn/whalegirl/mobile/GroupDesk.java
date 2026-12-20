@@ -1,0 +1,476 @@
+package cn.whalegirl.mobile;
+
+import android.accessibilityservice.*;
+import android.content.*;
+import android.os.*;
+import android.provider.Settings;
+import android.view.accessibility.*;
+import android.widget.Toast;
+import java.util.*;
+import java.util.concurrent.*;
+
+/** Lifetime is a single locally approved session. The notification responder stays OFF. */
+final class GroupDesk implements GroupDriver.Port {
+    static final String ACTION="cn.whalegirl.mobile.OPEN_GROUPS";
+    private static final String TB="com.google.android.marvin.talkback";
+    private static GroupDesk running;
+    private static String report="",summary="idle";
+    private static ChatSender service;
+    private static FloatPanel panel;
+    private final ChatSender host;
+    private final Store store;
+    private final int rev;
+    private final Handler ui=new Handler(Looper.getMainLooper());
+    private final GroupQueue queue;
+    private final GroupDriver driver;
+    private Store.Entry pendingEcho;
+    private String pendingSpeaker="";
+    private final Map<GroupQueue.Lane,WeChatListener.ChatLink> links=new HashMap<>();
+    private final boolean readOnly;
+    private final long created=SystemClock.elapsedRealtime();
+    private long started, invalidSince, startedWall,permissionCheck;
+    private boolean hadNotificationAccess;
+    private final BridgeLink.Panel panelHealth=new BridgeLink.Panel();
+    private boolean launched,firstWindow,standby;
+    private int scans,visible,failed,peakRows,peakNames,edits;
+    private final Map<String,Stat> stats=new LinkedHashMap<>();
+    private final ExecutorService workers;
+    private volatile boolean cancelled;
+    static final class Stat {
+        boolean row,clickable,preview,chat,proof,back,writable;
+        int badge,peak,passed,words;
+    }
+    private GroupDesk(ChatSender h,Collection<ChatRule> targets,boolean read){
+        host=h;store=Store.get(h);rev=store.revision;readOnly=read;
+        queue=new GroupQueue(targets,store.config.merge);driver=new GroupDriver(queue,this);
+        for(String name:queue.groups.keySet())stats.put(name,new Stat());
+        workers=read?null:Executors.newFixedThreadPool(3);
+    }
+    static boolean on(Context c){
+        AccessibilityManager a=c.getSystemService(AccessibilityManager.class);
+        if(a==null||!a.isTouchExplorationEnabled())return false;
+        for(AccessibilityServiceInfo info:a.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)){
+            ComponentName n=ComponentName.unflattenFromString(String.valueOf(info.getId()));
+            if(n!=null&&TB.equals(n.getPackageName())&&n.getClassName().endsWith(".TalkBackService"))return true;
+        }
+        return false;
+    }
+    static String readerStatus(Context c){
+        try{
+            AccessibilityManager manager=c.getSystemService(AccessibilityManager.class);
+            if(manager!=null)for(AccessibilityServiceInfo info:manager.getInstalledAccessibilityServiceList()){
+                ComponentName n=ComponentName.unflattenFromString(String.valueOf(info.getId()));
+                if(n!=null&&TB.equals(n.getPackageName())&&n.getClassName().endsWith(".TalkBackService"))
+                    return "已识别 · 未开启";
+            }
+        }catch(RuntimeException ignored){}
+        return "未识别适配的读屏";
+    }
+    static void settings(Context c){
+        try{
+            Intent i=new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS");
+            i.putExtra(Intent.EXTRA_COMPONENT_NAME,new ComponentName(TB,TB+".TalkBackService").flattenToString());
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);c.startActivity(i);
+        }catch(RuntimeException e){
+            try{c.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+            catch(RuntimeException ex){Toast.makeText(c,"请在系统设置搜索 TalkBack",Toast.LENGTH_SHORT).show();}
+        }
+    }
+    static void connect(ChatSender h){
+        if(service!=null)detach(service);
+        service=h;panel=new FloatPanel(h);
+        TalkBackLink.attach(h);
+        WeChatListener.reconnect(h,false);
+        if(!TalkBackLink.enabled(h)&&wantsPanel(h))panel.show();
+    }
+    static void detach(ChatSender h){
+        if(service!=h)return;
+        TalkBackLink.detach();
+        stop("无障碍服务断开");
+        if(panel!=null)panel.hide();panel=null;service=null;
+    }
+    static SharedPreferences pref(Context c){return c.getSharedPreferences("group_ui",Context.MODE_PRIVATE);}
+    static boolean trial(){return TouchTrial.arm(service);}
+    static void trialWindow(boolean visible){if(panel!=null){if(visible)panel.show();else panel.hide();}}
+    static boolean trialReady(){return panel!=null&&panel.attached();}
+    static void hideForStandby(){if(panel!=null)panel.hide();}
+    static boolean wantsPanel(Context c){
+        // In 0.7.0 closing the bar inadvertently persisted "show=false".
+        // A new setting distinguishes explicit opt-out from temporary dismissal.
+        return pref(c).getBoolean(BridgeLink.PANEL_SETTING,true);
+    }
+    static void restorePanel(){if(panel!=null&&wantsPanel(service))panel.show();}
+    private void ensurePanel(long now){
+        if(readOnly||panel==null)return;
+        if(panelHealth.retry(wantsPanel(host),panel.attached(),now)){
+            panel.hide();panel.show();redraw();
+        }
+    }
+    static Object session(){return running;}
+    static ArrayList<ChatRule> targets(){
+        ArrayList<ChatRule> items=new ArrayList<>();
+        if(running!=null)for(GroupQueue.Lane lane:running.queue.groups.values())items.add(lane.rule);
+        return items;
+    }
+    static boolean floating(){return panel!=null&&panel.shown();}
+    static void redraw(){if(panel!=null)panel.refresh();}
+    static boolean active(){return running!=null;}
+    static boolean real(){return running!=null&&!running.readOnly;}
+    static long elapsed(){return active()?SystemClock.elapsedRealtime()-running.created:0L;}
+    private int initiated,generated,filled,submitted,apiErrors;
+    private String errorKind="none";
+    private String hint="",structure="0";
+    private boolean canWrite,hasTitle;
+    static String hint(){return active()?running.hint:"";}
+    static String counts(){
+        int accepted=0,posted=0,skipped=0;
+        if(running!=null)for(GroupQueue.Lane l:running.queue.groups.values()){
+            accepted+=l.processed;posted+=l.posted;skipped+=l.skipped;
+        }
+        return "命中 "+accepted+"  ·  点击发送 "+posted+"  ·  跳过 "+skipped;
+    }
+    static String label(){
+        if(!active())return "已暂停";
+        if(!running.launched)return "等待开启 TalkBack";
+        return running.readOnly?"只读运行中":"自动回复中";
+    }
+    static String result(){return active()?running.details():report;}
+    static String debug(){return active()?running.metrics():summary;}
+    static void stop(String reason){
+        GroupDesk g=running;
+        if(g==null)return;
+        running=null;g.cancelled=true;
+        g.ui.removeCallbacksAndMessages(null);
+        if(g.workers!=null)g.workers.shutdownNow();
+        summary="active=false "+g.metrics();report=reason+"\n"+g.details();
+        g.links.clear();g.queue.close();redraw();g.store.update(reason);
+    }
+    static void notificationLost(){
+        GroupDesk g=running;
+        if(g==null||g.readOnly)return;
+        g.links.clear();
+        for(GroupQueue.Lane l:g.queue.groups.values()){
+            if(l.notified&&l.dirty)l.miss("通知已断开，等待新消息");
+        }
+        if(g.standby){g.hint="通知重连中";redraw();}
+        g.later(100);
+    }
+    static void notificationReady(){
+        GroupDesk g=running;
+        if(g==null||g.readOnly)return;
+        g.hadNotificationAccess=true;
+        if(g.standby){
+            g.startedWall=System.currentTimeMillis();
+            g.hint="等待微信通知";redraw();
+        }
+        g.later(100);
+    }
+    private String standbyText(){
+        return BridgeLink.waitLabel(hadNotificationAccess,WeChatListener.connected(),WeChatListener.slow());
+    }
+    static void notifyOther(String title,boolean group,String body,long posted,WeChatListener.ChatLink link){
+        GroupDesk g=running;
+        if(g==null||!g.mayAct()||posted<g.startedWall)return;
+        long age=System.currentTimeMillis()-posted;
+        if(age<0||age>15000)return;
+        if(g.driver.signal(title,group,body,posted,SystemClock.elapsedRealtime())){
+            for(GroupQueue.Lane l:g.queue.groups.values())
+                if(l.notified&&l.lastNotice==posted&&ChatMatch.header(l.rule.name,title,l.rule.group))g.links.put(l,link);
+            g.later(30);
+        }
+    }
+    static void event(){
+        GroupDesk g=running;
+        if(g!=null&&g.launched && (Build.VERSION.SDK_INT<29||!g.ui.hasCallbacks(g.early)))g.ui.postDelayed(g.early,65);
+    }
+    static boolean start(List<ChatRule> selected,boolean read){
+        if(service==null||active()||TouchTrial.active()||ChatSender.reading())return false;
+        if(!read&&(!TalkBackLink.approved(service)||!TalkBackLink.selected(service).equals(selected)||!on(service)))return false;
+        Store s=Store.get(service);
+        if(s.enabled||selected.isEmpty()||selected.size()>FollowState.MAX_CHATS||(!read&&(!s.config.ready()||s.config.resting())))return false;
+        Set<String> unique=new HashSet<>();
+        for(ChatRule r:selected)if(!unique.add(r.name)||r.mode==ChatRule.OFF)return false;
+        if(TalkBackLink.enabled(service)&&!on(service))return false;
+        for(ChatRule r:selected)if(s.config.rules.get(r.name)!=r||!s.roles.containsKey(r.role))return false;
+        WeChatListener.invalidateAll();
+        GroupDesk g=new GroupDesk(service,selected,read);
+        running=g;report="";TalkBackLink.sessionStarted();
+        if(!read){
+            g.hadNotificationAccess=WeChatListener.granted(service);
+            WeChatListener.reconnect(service,false);
+            g.panelHealth.reset(SystemClock.elapsedRealtime());
+            restorePanel();
+        }
+        redraw();
+        if(!TalkBackLink.enabled(service)&&!on(service))settings(service);
+        g.ui.postDelayed(g.loop,250);s.notifyUi();return true;
+    }
+    private final Runnable early=this::run;
+    private final Runnable loop=this::run;
+    private void later(int ms){ui.removeCallbacks(loop);ui.removeCallbacks(early);if(running==this)ui.postDelayed(loop,ms);}
+    private boolean valid(){return running==this&&service==host&&store.revision==rev&&!store.enabled&&host.groupUnlocked()
+            &&(readOnly||TalkBackLink.approved(host)&&FollowState.authorized(FollowState.scope(targets()),TalkBackLink.selected(host)));}
+    private void run(){
+        if(running!=this)return;
+        try{
+            long now=SystemClock.elapsedRealtime();
+            if(!valid()){stop("手机锁定或设置变化，本轮已暂停");return;}
+            if(!readOnly&&store.config.resting()){stop("进入免打扰时段，已取消本轮自动回复");return;}
+            if(!on(host)){
+                if(TalkBackLink.enabled(host)||launched||now-created>90000){stop("读屏已关闭或等待超时，本轮已暂停");return;}
+                later(350);return;
+            }
+            ensurePanel(now);
+            if(!readOnly&&now>=permissionCheck){
+                permissionCheck=now+2400;
+                boolean granted=WeChatListener.granted(host);
+                if(hadNotificationAccess&&!granted){stop("通知使用权已关闭，本轮已暂停");return;}
+                hadNotificationAccess=granted;
+                if(granted&&!WeChatListener.connected())WeChatListener.reconnect(host,false);
+            }
+            if(!launched){
+                Intent i=host.getPackageManager().getLaunchIntentForPackage(Policy.WECHAT);
+                if(i==null){stop("未找到微信入口");return;}
+                launched=true;started=now;startedWall=System.currentTimeMillis();
+                boolean inWechat=host.groupWindow()!=null;
+                standby=BridgeLink.waitAtHome(readOnly,inWechat,store.ui!=null,Build.VERSION.SDK_INT);
+                if(standby)hint=standbyText();
+                redraw();store.notifyUi();
+                if(!inWechat&&!standby)host.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                later(350);return;
+            }
+            if(readOnly&&now-started>=300000){stop("5 分钟只读测试结束");return;}
+            AccessibilityNodeInfo root=host.groupWindow();
+            // The owner can return to the status page after an unverified
+            // navigation. Wait for a fresh notification rather than stale rows.
+            if(!standby&&driver.canRearm()&&BridgeLink.waitAtHome(readOnly,root!=null,store.ui!=null,Build.VERSION.SDK_INT)){
+                driver.rearm(now);links.clear();standby=true;invalidSince=0;
+                startedWall=System.currentTimeMillis();hint=standbyText();redraw();store.notifyUi();
+            }
+            if(standby){
+                if(root!=null){
+                    standby=false;started=now;
+                }else if(store.ui!=null){
+                    invalidSince=0;
+                    if(!WeChatListener.connected()){
+                        String waiting=standbyText();
+                        if(!waiting.equals(hint)){hint=waiting;redraw();store.notifyUi();}
+                        later(500);return;
+                    }
+                    if(driver.firstNotice(now)){
+                        standby=false;started=now;hint="核对目标会话";redraw();
+                    }else if(linkFailures>0&&!hint.equals("通知入口失效")){
+                        hint="通知入口失效";redraw();
+                    }
+                    later(400);return;
+                }else{
+                    if(invalidSince==0)invalidSince=now;
+                    else if(now-invalidSince>=1600){stop("已离开鲸鲸，等待结束");return;}
+                    later(250);return;
+                }
+            }
+            if(root==null){
+                if(!readOnly&&(firstWindow||now-started>7000)){
+                    if(invalidSince==0)invalidSince=now;
+                    else if(now-invalidSince>1100){stop("已离开微信，本轮已暂停");return;}
+                }
+                later(400);return;
+            }
+            firstWindow=true;invalidSince=0;
+            GroupPage f=new GroupPage(root,queue.groups.keySet(),host.groupTitle(root));
+            observe(f);
+            if(f.editors==1){
+                structure=f.structural()+" buttons="+f.buttons;canWrite=f.writable;hasTitle=f.headerParts>0;
+            }
+            String prev=hint;
+            GroupQueue.Lane current=queue.groups.get(f.group);
+            hint=f.incomplete||f.visible==0?"控件不可用":f.duplicate?"同名会话":f.list()?"列表已匹配":
+                    current!=null&&f.chat(current.rule)?(f.last()==null?"等待文字":"会话已匹配"):
+                    f.editors>0?(f.titles>0?"类型未匹配":"标题未匹配"):"等会话列表";
+            if(!readOnly){
+                if(!on(host)){stop("读屏已关");return;}
+                if(!valid()){stop("操作条件变化");return;}
+                driver.step(f,now);
+                if(driver.phase==GroupDriver.Phase.STOP){
+                    Toast.makeText(host,driver.problem,Toast.LENGTH_SHORT).show();
+                    stop(driver.problem);return;
+                }
+                if(!driver.started&&now-started>=30000&&driver.phase==GroupDriver.Phase.LIST){
+                    hint=f.editors>0?"等可核对的标题":"等已选会话";
+                }
+                if(driver.ready(f))for(GroupQueue.Call call:queue.issue(now))request(call);
+                if(driver.stay&&driver.selected!=null)hint=driver.selected.state;
+                if(driver.phase==GroupDriver.Phase.BACK)hint=driver.unwindTo==null?"返回找新消息":"收起聊天卡片";
+                if(driver.phase==GroupDriver.Phase.OPEN)hint="核对目标会话";
+                if(driver.phase==GroupDriver.Phase.FILLED)hint="核对输入框";
+                if(driver.phase==GroupDriver.Phase.VERIFY)hint="核对回显";
+                if(!driver.waiting().isEmpty())hint=driver.waiting();
+            }
+            if(driver.canRearm()&&f.editors==1&&f.titles==0)hint="未核实·回面板";
+            if(!hint.equals(prev)){
+                redraw();
+                if(!readOnly&&!floating()&&("等待新消息".equals(hint)||"请检查微信草稿".equals(hint)))
+                    Toast.makeText(host,hint,Toast.LENGTH_SHORT).show();
+            }
+            later(readOnly?1600:driver.phase==GroupDriver.Phase.LIST&&driver.stable.isEmpty()?650:200);
+        }catch(RuntimeException ex){failed++;stop("界面暂不可用，本轮已暂停");}
+    }
+    private void request(GroupQueue.Call call){
+        initiated++;
+        final Store.Config config=store.config;
+        final Store.History history=store.history(call.rule,call.speaker);
+        workers.execute(() -> {
+            if(cancelled||Thread.currentThread().isInterrupted()||store.revision!=rev||config.resting())return;
+            String reply="",message="";
+            try{reply=config.call(call.prompt,call.rule,history);}catch(Exception e){message=Model.error(e);}
+            if(cancelled)return;
+            final String answer=reply,problem=message;
+            ui.post(() -> {
+                if(!valid())return;
+                GroupQueue.Lane lane=queue.groups.get(call.rule.name);
+                boolean current=lane.worker==call&&lane.version==call.version;
+                queue.finish(call,answer,SystemClock.elapsedRealtime());
+                if(current&&!problem.isEmpty()){
+                    lane.state=problem;apiErrors++;
+                    errorKind=problem.contains("HTTP")?"http":problem.contains("超时")?"timeout":
+                        problem.contains("网络")?"network":problem.contains("格式")?"format":problem.contains("密钥")?"key":"output";
+                }
+                if(current&&!lane.answer.isEmpty())generated++;
+                later(50);
+            });
+        });
+    }
+    private boolean mayAct(){return !readOnly&&valid()&&launched&&on(host)&&!store.config.resting();}
+    private int linkFailures;
+    private String lastLink="none";
+    @Override public boolean openNotice(GroupQueue.Lane lane){
+        WeChatListener.ChatLink link=links.remove(lane);
+        if(link==null||!mayAct())return false;
+        lastLink=link.visit(lane);
+        if("opened".equals(lastLink))return true;
+        linkFailures++;return false;
+    }
+    @Override public boolean click(AccessibilityNodeInfo n){
+        return n!=null&&mayAct()&&Policy.WECHAT.equals(String.valueOf(n.getPackageName()))&&n.isVisibleToUser()
+            && n.isEnabled()&&n.isClickable()&&n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+    @Override public boolean reveal(AccessibilityNodeInfo n){
+        AccessibilityNodeInfo.AccessibilityAction action=AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN;
+        // The WeChat text view sometimes delegates SHOW_ON_SCREEN to its
+        // immediate row container. Never scroll arbitrary chat history.
+        for(int i=0;i<3&&n!=null;i++,n=n.getParent()){
+            if(!mayAct()||n.getWindowId()!=driver.stayWindow||!Policy.WECHAT.equals(String.valueOf(n.getPackageName()))
+                    ||!n.isVisibleToUser()||!n.isEnabled()||n.isPassword()||n.isEditable()||n.isScrollable()
+                    ||n.getCollectionInfo()!=null)return false;
+            if(n.getActionList().contains(action))return n.performAction(action.getId());
+        }
+        return false;
+    }
+    @Override public boolean retract(GroupPage f,ChatRule rule,String expected){
+        try{
+            if(!mayAct()||driver.phase!=GroupDriver.Phase.FILLED||driver.selected==null||driver.selected.rule!=rule
+                    ||f.byContinuity||!f.chat(rule)||!f.draftEquals(expected)||expected.isEmpty())return false;
+            // Re-read identity and the actual field immediately before the one
+            // destructive write. A user edit, even one space, invalidates it.
+            AccessibilityNodeInfo root=host.groupWindow();
+            if(root==null||root.getWindowId()!=f.window)return false;
+            GroupPage live=new GroupPage(root,queue.groups.keySet(),host.groupTitle(root));
+            if(!live.chat(rule)||live.byContinuity||!live.writable||!live.editor.equals(f.editor)
+                    ||!live.draftEquals(expected)||!live.editor.refresh())return false;
+            AccessibilityNodeInfo editor=live.editor;
+            if(!mayAct()||!editor.isEnabled()||!editor.isVisibleToUser()||!editor.isEditable()||editor.isPassword()
+                    ||editor.getWindowId()!=f.window||!Policy.WECHAT.equals(String.valueOf(editor.getPackageName()))
+                    ||!live.draftEquals(expected))return false;
+            Bundle b=new Bundle();
+            b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"");
+            return editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b);
+        }catch(RuntimeException changed){return false;}
+    }
+    @Override public boolean fill(AccessibilityNodeInfo editor,String text){
+        if(!mayAct()||Policy.answer(text).isEmpty()||!editor.isEnabled()||!editor.isVisibleToUser()||editor.isPassword()
+                ||!Policy.WECHAT.equals(String.valueOf(editor.getPackageName()))||!editor.isShowingHintText()&&editor.getText()!=null&&editor.getText().length()>0)return false;
+        Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text);
+        boolean wrote=editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b);
+        if(wrote)filled++;
+        return wrote;
+    }
+    @Override public void submitted(GroupQueue.Lane l){
+        submitted++;
+        Store.Entry e=new Store.Entry(l.rule.name,String.join("\n",l.lines),l.answer,l.rule.group,"微信桥接 · 已点击发送，送达未知");
+        e.token=store.config.historyKey(l.rule);e.roleName=store.roles.get(l.rule.role).title;e.submitted=true;
+        e.waitForEcho=true;pendingEcho=e;pendingSpeaker=l.speaker;
+        store.add(e);WeChatListener.recordSent(e);
+    }
+    @Override public void echoed(GroupQueue.Lane l){
+        Store.Entry e=pendingEcho;pendingEcho=null;
+        if(e==null||!valid()||!l.lastOut.equals(e.output)||!l.rule.name.equals(e.chat)
+                ||!store.config.historyKey(l.rule).equals(e.token))return;
+        e.note="微信桥接 · 已见本机回显";
+        store.remember(e,pendingSpeaker);pendingSpeaker="";
+        store.changed(e);
+    }
+    private void observe(GroupPage f){
+        scans++;visible=Math.max(visible,f.visible);peakRows=Math.max(peakRows,f.lists);
+        peakNames=Math.max(peakNames,f.tiles.size());edits=Math.max(edits,f.editors);
+        if(f.incomplete||f.duplicate){failed++;return;}
+        for(Map.Entry<String,GroupPage.Tile> e:f.tiles.entrySet()){
+            GroupPage.Tile t=e.getValue();Stat s=stats.get(e.getKey());s.row=true;s.clickable|=t.target!=null;
+            s.preview|=!t.preview.isEmpty();
+            if(t.badge>0)s.badge=Math.max(s.badge,Math.min(3,t.badge));else if(t.badge==-1&&s.badge==0)s.badge=-1;
+        }
+        if(f.titles==1&&stats.containsKey(f.group)){
+            Stat s=stats.get(f.group);ChatRule r=queue.groups.get(f.group).rule;
+            s.chat=true;s.proof|=f.chat(r);s.writable|=f.writable;s.back|=f.backs==1;
+            int n=0,pass=0;
+            for(GroupQueue.Bubble b:f.bubbles)if(b!=null&&b.left&&!Policy.content(b.text).isEmpty()){
+                n++;
+                if(r.reason(r.group,b.text).isEmpty())pass++;
+                if(b.text.endsWith("蓝鲸705"))s.words|=1;
+                if(b.text.endsWith("蓝鲸816"))s.words|=2;
+                if(b.text.endsWith("蓝鲸927"))s.words|=4;
+            }
+            s.peak=Math.max(s.peak,n);s.passed=Math.max(s.passed,pass);
+        }
+    }
+    private String metrics(){
+        StringBuilder b=new StringBuilder("read="+readOnly+" launched="+launched+" targets="+stats.size()+
+                " scans="+scans+" visible="+visible+" lists="+peakRows+" matched="+peakNames+" editors="+edits+" errors="+failed+" phase="+driver.phase+" stay="+driver.stay+
+                " private="+queue.groups.values().stream().filter(l->!l.rule.group).count()+" reason="+driver.fault+" waiting="+driver.awaitingClear+" send="+initiated+"/"+generated+"/"+filled+"/"+submitted+"/"+apiErrors+" modelError="+errorKind+" route="+driver.notices+"/"+driver.acceptedNotices+"/"+driver.returns+"/"+driver.opens+"/"+driver.arrived+"/"+driver.verified+" entry="+(standby&&!WeChatListener.connected()?"reconnecting":standby&&linkFailures==0?"armed":lastLink)+"/"+linkFailures+" nav="+driver.links+"/"+driver.extraBacks+"/"+driver.unconfirmed+" scroll="+driver.corrected+"/"+driver.anchorLost+"/"+driver.lastOld+"/"+driver.lastCurrent+"/"+driver.lastShared+" hold="+driver.titleHolds+"/"+driver.titleRestores+"/"+driver.positionRestores+"/"+(driver.obscured>=0?1:0)+"/"+(driver.waitingPosition?1:0)+" resize="+driver.resizeWaits+"/"+driver.resizeRestores+"/"+driver.cancelledDrafts+" undo="+driver.retractAttempts+"/"+driver.retracted+"/"+driver.retractSkipped+" flow="+driver.flow+"/"+driver.lastBlock+"/"+driver.reanchored+"/"+driver.reveals+" card="+driver.cardBacks+"/"+driver.returnProofs+"/"+driver.navMisses+" frame="+structure);
+        for(Stat s:stats.values())b.append(" slot=").append(s.row?1:0).append(s.clickable?1:0).append(s.preview?1:0)
+            .append('/').append(s.badge).append('/').append(s.chat?1:0).append(s.proof?1:0).append(s.back?1:0)
+            .append('/').append(s.peak).append('/').append(s.passed).append('/').append(s.words);
+        return b.toString();
+    }
+    private String details(){
+        StringBuilder b=new StringBuilder();
+        if(launched&&!hint.isEmpty())b.append(hint);
+        if(driver.retracted>0)b.append(" · 已清理未发草稿 ").append(driver.retracted).append(" 次");
+        if(driver.waitingKeyboard)b.append("。输入框位置尚未核对，收起键盘后会自动复查。");
+        else if(driver.obscured>=0)b.append("。正在等原聊天的标题和消息恢复，期间不会填字或发送。");
+        else if(driver.waitingPosition)b.append("。请将原聊天滚回最新消息，核对上次位置后会自动继续。");
+        else if(driver.awaitingClear)b.append("清理未发草稿".equals(hint)?"。已取消本次回复，正在核对空输入框。":"。未改动输入框，请自行检查并保留或清空草稿。输入框清空后只回复新消息。");
+        if(standby){
+            if(!WeChatListener.connected())b.append("。保持在状态页，等提示变为「等待微信通知」后再发新消息。");
+            else b.append("。保持亮屏，名单里的第一条合规微信通知会打开对应聊天。");
+        }else if("未核实·回面板".equals(hint))b.append("。点悬浮窗的面板，等待新通知重新进入，不会补发。");
+        if(!readOnly&&("标题未匹配".equals(hint)||"等可核对的标题".equals(hint)))b.append("。可在鲸鲸状态页重开 TalkBack，用新通知进入。");
+        if(readOnly&&"标题未匹配".equals(hint)){
+            b.append(hasTitle?"。请核对微信顶部标题与所选名称。":"。微信暂未提供可核对的标题。");
+            if(canWrite)b.append("输入框支持直接填字，暂不需要切换键盘。");
+        }
+        if(!launched)b.append(TalkBackLink.enabled(host)?"正在准备微信窗口":"请在系统开启 TalkBack，90 秒内生效。");
+        for(GroupQueue.Lane l:queue.groups.values()){
+            Stat s=stats.get(l.rule.name);
+            if(b.length()>0)b.append('\n');
+            b.append(l.rule.group?"群聊 · ":"私聊 · ").append(l.rule.name).append("  ·  ");
+            if(!readOnly)b.append(l.state).append("，已点击 ").append(l.posted);
+            else {
+                b.append(s.clickable?"列表可定位":s.row?"列表可见":s.chat?"已打开":"列表未匹配");
+                if(s.badge!=0)b.append(s.badge<0?" · 未读标记":" · 有未读数");
+                b.append(s.proof?" · 会话核对通过":s.chat?" · 会话类型待核实":" · 未打开");
+                if(s.chat)b.append(s.writable?" · 支持控件填字":" · 尚未确认填字能力").append("\n左侧普通文字最多 ").append(s.peak).append(" 条，命中规则 ").append(s.passed).append(" 条");
+            }
+        }
+        return b.toString();
+    }
+}

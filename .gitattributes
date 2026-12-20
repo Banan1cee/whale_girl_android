@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.aar binary
+*.onnx binary
+*.png binary
+*.jar binary
