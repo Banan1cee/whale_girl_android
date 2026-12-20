@@ -1,0 +1,38 @@
+# 编译与验证
+
+[首页](../README.md) · [参与贡献](../CONTRIBUTING.md) · [更新记录](CHANGELOG.md)
+
+## 工程导航
+
+| 位置 | 用途 |
+| --- | --- |
+| [应用源码](../app/src/main/java/cn/whalegirl/mobile/) | MainActivity 管理界面，TalkBackLink 处理启停，GroupDesk、GroupDriver 和 GroupQueue 处理会话切换及收发。 |
+| [内置人设](../app/src/main/assets/roles.json) | 七个预设使用固定 ID，升级时保留卡片引用。 |
+| [测试](../tests/) | JVM 检查、模拟微信控件和发送条件、记忆与联动测试。 |
+| [脚本](../scripts/) | PowerShell 独立构建、签名、校验和本地测试。 |
+
+## Windows 构建
+
+工程使用 Java 和 Android 原生 View，包含 ONNX Runtime Android 1.22.0 和 PP-OCRv4 移动端中文识别模型，无需运行时下载。可在 Android Studio 打开本目录，选择 Android SDK 35、AGP 8.9.2、Gradle 8.11.1 和 JDK 17。未附带 Gradle Wrapper。也可用本次实际使用的独立脚本构建。
+
+在 Windows、PowerShell 7、JDK 17 或 25、Android SDK Platform 35 与 Build Tools 35.0.0 环境下，在工程目录执行以下命令。请将 SDK 路径改成你的安装位置。
+
+```powershell
+.\scripts\test.ps1
+.\scripts\build.ps1 -Sdk 'D:\Android\Sdk'
+.\scripts\build.ps1 -Sdk 'D:\Android\Sdk' -Abi arm64-v8a
+```
+
+测试脚本会下载并校验仅在测试期使用的 org.json 20240303。也可通过 `-JsonJar` 提供本地文件。模型测试用进程内模拟 HTTPS 连接，无需密钥。安装包在 `build/standalone`，脚本在该目录新建或复用本地调试签名文件。构建结束或失败时清理本次生成的随机临时目录，签名文件保留。请勿将测试证书用于发布。不同签名的 APK 无法直接覆盖安装，卸载会清除本机设置和草稿。
+
+分别生成通用 APK 和只含 ARM64 库的 APK。自建签名与仓库内测包不同，请使用独立测试设备。向外分发前请核对构建产物、来源和签名。仓库不提供签名私钥。
+
+## 核对发布构建
+
+0.7.2 构建 32 的两套产物共用业务代码。主机测试覆盖 210 项配置与人设、47 项记忆、93 项发送、16 项画面、548 项多会话与触控、55 项 TalkBack 联动，共 969 项检查。模拟测试无法替代手机端真实收发。
+
+## 离线模型与许可证
+
+- [ONNX Runtime Android 1.22.0](https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.22.0/) 来自 Maven Central。独立构建脚本会先校验 AAR，再打入原生库。Gradle 使用同一份本地 AAR。
+- [RapidOCR 的官方模型清单](https://github.com/RapidAI/RapidOCR/blob/main/python/rapidocr/default_models.yaml) 提供 [PP-OCRv4 中文移动端识别模型](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/rec/ch_PP-OCRv4_rec_mobile.onnx)。工程从模型元数据直接读取字表，使用 CPU 推理。
+- 第三方许可和说明位于 [app/src/main/assets/licenses](../app/src/main/assets/licenses/)，原项目许可不覆盖这些第三方组件。

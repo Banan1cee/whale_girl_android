@@ -1,2 +1,60 @@
-# whale_girl_android
-鲸鲸 Whale Girl · Android 原生版，支持手机独立运行、多会话回复、自定义人设和会话记忆。
+<div align="center">
+
+<img src="app/src/main/res/drawable-nodpi/jingjing.png" width="118" alt="鲸鲸">
+
+# 鲸鲸 Android
+
+**在手机上独立运行的微信文字回复助手**
+
+[下载 0.7.2 内测版](https://github.com/whalegirl12/whale_girl_android/releases/tag/v0.7.2)　·　[首次设置](docs/TESTING.md)　·　[设备兼容](docs/COMPATIBILITY.md)　·　[常见问题](docs/HELP.md)　·　[Windows 版](https://github.com/whalegirl12/whale_girl)
+
+</div>
+
+> **内测前请注意**　开启自动回复后，鲸鲸会把符合规则的文字发给你配置的模型，并使用当前微信账号真实发送。第一次请只选择一个知情同意的测试私聊。使用前请阅读[权限与数据说明](docs/PRIVACY.md)。
+
+## 下载
+
+| 安装包 | 适合的设备 | 大小 |
+| --- | --- | ---: |
+| **[通用版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.2/WhaleGirl-0.7.2.apk)** | 不确定芯片架构时选这个，包含 ARM 和 x86 的 32 位、64 位库 | 39.5 MB |
+| **[ARM64 版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.2/WhaleGirl-0.7.2-arm64-v8a.apk)** | 支持 `arm64-v8a` 的安卓手机，下载体积更小 | 17.8 MB |
+
+两个包功能、签名和七套人设相同，**任选一个**。仓库处于私有内测阶段，下载时需登录有权限的 GitHub 账号。也可由邀请人直接提供 APK。[文件校验值](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.2/SHA256SUMS.txt) · [版本记录](docs/CHANGELOG.md)
+
+已在 **OPPO Reno Ace · Android 12 · 微信 8.0.81** 上验证过同系列版本的私聊、群聊和来回切换。原生鸿蒙 5 及以上暂不支持。安装前请查看[设备与系统要求](docs/COMPATIBILITY.md)。
+
+## 第一次使用
+
+1. 在 **设置 → API 接入 · 聊天** 选择服务商，填写自己的密钥，选择模型并保存。
+2. 在 **会话** 添加一个私聊，使用微信里的完整备注，选定人设与回复方式。
+3. 在系统里允许通知使用权并开启 **鲸鲸 · 微信自动发送**。回到 **状态 → 监听范围**，核对名单后确认启用。
+4. 保持手机竖屏、亮屏解锁，在鲸鲸状态页开启 **Google TalkBack**。看到「等待微信通知」后，请测试对象发一条新文字。
+
+**暂停**　点悬浮窗的「×」或关闭 TalkBack。日常也使用读屏的用户，测试结束后请在状态页取消自动回复授权。
+
+## 聊天时会发生什么
+
+| 场景 | 鲸鲸的处理方式 |
+| --- | --- |
+| 同一个人继续发消息 | 留在当前聊天，通过微信提供的无障碍控件读取新文字，主流程无需 OCR 或专用键盘。 |
+| 另一个群里有人 @ 你 | 符合规则的新通知触发切换。最多勾选五个会话，按顺序操作一个微信窗口。 |
+| 每个群想用不同风格 | 每个会话分别设置人设、主人称呼和触发方式。群聊默认仅 @，也可设为全部、关键词或暂停。 |
+| 想让鲸鲸记得前文 | 可选短期或增强记忆，分别设定历史轮数、对话预算和生成上限。[记忆设置](docs/GUIDE.md#记忆和人设) |
+| 长回复把输入框撑高 | 等待排版稳定并重新核对来信。只有本轮刚填入、未改动且未尝试发送的内容才可能自动清理。 |
+
+### 人设与模型
+
+随包内置 **鲸鲸标准版、白璃、宅女鲸鲸、大肥鱼、鲸鲸有性子版、贴吧老油子、吵架大赛**。可以为会话追加设定，也可以自定义人设。后两套语气较强，建议先在测试会话里确认效果。
+
+内置 DeepSeek、智谱 GLM、通义千问和硅基流动的接口配置，也可使用兼容 Chat Completions 的 HTTPS 接口。模型可用性和费用取决于你的服务商。
+
+## 帮助与开发
+
+| 使用鲸鲸 | 参与开发 |
+| --- | --- |
+| [安装、升级与首次回复](docs/TESTING.md) | [工程结构、测试和打包](docs/BUILD.md) |
+| [悬浮窗、会话记忆与旧版功能](docs/GUIDE.md) | [贡献指南](CONTRIBUTING.md) |
+| [不回复、草稿卡住、无法切换](docs/HELP.md) | [提交问题](https://github.com/whalegirl12/whale_girl_android/issues/new/choose) |
+| [权限、模型请求与记录清理](docs/PRIVACY.md) | [版本记录](docs/CHANGELOG.md) |
+
+基于 [鲸鲸 / Whale Girl](https://github.com/Banan1cee/whale_girl) 修改。感谢 @Banan1cee、@xmuzhou、@Muzi0336。图标原创角色作者为上善无形，二创图标随本项目使用。工程采用 [AGPL-3.0-only](LICENSE)，详见[署名与素材说明](docs/NOTICE.md)和[第三方许可](app/src/main/assets/licenses/)。

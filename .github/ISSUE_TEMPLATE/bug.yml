@@ -1,0 +1,41 @@
+name: 收发与兼容性反馈
+description: 报告通知、读屏、发送或其他运行问题
+title: "[反馈] "
+body:
+  - type: markdown
+    attributes:
+      value: 请勿提交密钥、手机号、真实聊天内容、联系人、日志或截图。
+  - type: input
+    id: device
+    attributes:
+      label: 设备与版本
+      placeholder: 机型 / 系统 / 微信 / 鲸鲸 / TalkBack 版本
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 出现问题的环节
+      options:
+        - 安装或更新
+        - 授权与悬浮窗
+        - 通知打开与跨会话切换
+        - 模型或记忆
+        - 输入框与发送
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤与预期结果
+      placeholder: 用私聊 A 和测试群 B 代替真实名称，说明当前页面、动作与期望。
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: 实际结果
+      description: 请区分本机是否出现发送气泡、另一端是否收到，并附脱敏后的悬浮窗提示。
+    validations:
+      required: true
