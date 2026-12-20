@@ -17,6 +17,20 @@ abstract class Ui extends Activity {
         NAVY=0xff101e32, SECONDARY=0xff254463, OUTLINE=0xffcbdbe9, PALE=0xffd0e3f7;
     HorizontalScrollView rail;
     TextView topAction;
+    LinearLayout guideBar;
+    abstract void showGuide();
+    private TextView guideButton(boolean dark) {
+        TextView t=button(dark?"教程":"使用教程",false,v->showGuide());
+        t.setContentDescription("打开鲸鲸使用教程");
+        t.setMinHeight(dp(48));
+        t.setPadding(dp(12),dp(8),dp(12),dp(8));
+        if(dark){
+            t.setTextColor(WHITE);
+            t.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),
+                    border(0xff224b74,10,0xff587999),shape(WHITE,10)));
+        }
+        return t;
+    }
     LinearLayout root, page, nav;
     ScrollView scroll;
 
@@ -168,7 +182,7 @@ abstract class Ui extends Activity {
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.console_icon);
         logo.setClipToOutline(true);logo.setBackground(shape(WHITE,11));bar.addView(logo,dp(38),dp(38));
         TextView brand=label("鲸鲸",18,WHITE,true);brand.setPadding(dp(10),0,dp(10),0);bar.addView(brand);
-        TextView detail=label("手机控制台",13,0xffc2d5e8,false);grow(bar,detail);
+        bar.addView(guideButton(true));grow(bar,new Space(this));
         topAction=button("设置",false,v->{});topAction.setTextColor(WHITE);
         topAction.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),
                 border(0xff1c314a,10,0xff3a506a),shape(WHITE,10)));bar.addView(topAction);
@@ -194,6 +208,13 @@ abstract class Ui extends Activity {
         page=stack(false);page.setPadding(dp(16),dp(1),dp(16),dp(32));
         page.setFocusableInTouchMode(true);
         scroll.addView(page,new FrameLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT));
+        // Keep both actions outside the scrolling content, above system insets.
+        guideBar=stack(true);
+        guideBar.setBackgroundColor(WHITE);
+        guideBar.setPadding(dp(16),dp(4),dp(16),dp(4));
+        grow(guideBar,label("测试阶段 · 尚非正式版",13,SUB,true));
+        guideBar.addView(guideButton(false));
+        append(root,guideBar,0);
         setContentView(root);
     }
     TextView metric(LinearLayout row,String title,String value,String detail,boolean dark){

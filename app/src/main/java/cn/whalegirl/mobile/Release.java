@@ -8,10 +8,10 @@ import org.json.*;
 
 /** Manual check only. Accept only the Android package naming scheme in this project's releases. */
 final class Release {
-    static final String VERSION="0.7.2";
+    static final String VERSION="0.7.3";
     static final String REPO="whalegirl12/whale_girl_android";
     static final String PAGE="https://github.com/"+REPO+"/releases";
-    static final String SITE="https://bot.zyyc.cc/", SPONSOR="https://afdian.com/a/Banan1ce";
+    static final String SITE="https://wgirl.zyyc.cc/", SPONSOR="https://afdian.com/a/Banan1ce";
     private static final Pattern APK=Pattern.compile("WhaleGirl-([0-9]{1,5}\\.[0-9]{1,5}\\.[0-9]{1,5})(?:-(?:test|internal))?\\.apk");
     final String version,download;
     private Release(String version,String url){this.version=version;download=url;}

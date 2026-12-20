@@ -243,10 +243,11 @@ public class HostChecks {
         v.put("draft",false).put("assets",new JSONArray().put(asset("1.0.0").put("name","desktop.exe")));
         check(Release.select(list.toString())==null,"skip desktop bundles");
         check(Release.select("[]")==null,"no releases yet");
+        check("https://wgirl.zyyc.cc/".equals(Release.SITE),"official website");
         check("whalegirl12/whale_girl_android".equals(Release.REPO),"independent Android repository");
-        String name="WhaleGirl-0.7.2.apk";
+        String name="WhaleGirl-0.7.3.apk";
         v.put("assets",new JSONArray().put(new JSONObject().put("name",name).put("browser_download_url",Release.PAGE+"/download/android-test/"+name)));
-        check("0.7.2".equals(Release.select(new JSONArray().put(v).toString()).version),"recognize universal artifact");
+        check("0.7.3".equals(Release.select(new JSONArray().put(v).toString()).version),"recognize universal artifact");
     }
     static void personas() throws Exception {
         String[] fields={"星星","星星","18","作家","理性","银发","海边","短句","用口语"};

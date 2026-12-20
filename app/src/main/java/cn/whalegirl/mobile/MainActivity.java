@@ -77,6 +77,7 @@ public final class MainActivity extends LibraryUi {
     @Override void show(int index) {
         if(getCurrentFocus()!=null)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
         tab=index;
+        guideBar.setVisibility(tab==0?View.VISIBLE:View.GONE);
         nav.removeAllViews();
         topAction.setText(tab==7?"返回":"关于");
         topAction.setOnClickListener(v->show(tab==7?0:7));
@@ -96,6 +97,28 @@ public final class MainActivity extends LibraryUi {
             });
         }
         render(false);
+    }
+    @Override void showGuide() {
+        // The guide can be opened from Settings without recreating its form.
+        ScrollView body=new ScrollView(this);
+        LinearLayout steps=stack(false);
+        steps.setPadding(dp(20),dp(12),dp(20),dp(12));
+        steps.setBackgroundColor(WHITE);
+        body.addView(steps,-1,-2);
+        line(steps,"1　设置模型",16,INK,true,0);
+        hint(steps,"在「设置」选服务商和模型，填入自己的 API Key，点「保存聊天模型」。");
+        line(steps,"2　选一个测试会话",16,INK,true,12);
+        hint(steps,"在「会话」添加好友或群，名称与微信一致。在「状态 → 监听范围」勾选。群聊默认仅回复 @。");
+        line(steps,"3　授权并启用",16,INK,true,12);
+        hint(steps,"开启通知使用权和「鲸鲸 · 微信自动发送」，核对名单再确认启用。会真实发送并可能产生模型费用。");
+        line(steps,"4　用音量键启停 TalkBack",16,INK,true,12);
+        notice(steps,"同时长按音量＋和音量－约 3 秒。再次长按约 3 秒可关闭。",false,7);
+        hint(steps,"没反应？在系统「无障碍 → TalkBack → 快捷方式」绑定音量键。读屏时单击选中、双击执行、双指滚动。");
+        hint(steps,Build.VERSION.SDK_INT>=31
+                ?"保持竖屏亮屏解锁。在状态页启动，看到「等待微信通知」后，请对方发一条新文字。点悬浮窗 × 可暂停。"
+                :"此系统缺少通知直达功能。请保持竖屏亮屏解锁，在已选聊天内测试。点悬浮窗 × 可暂停。");
+        new AlertDialog.Builder(this).setTitle("鲸鲸使用教程").setView(body)
+                .setPositiveButton("知道了",null).show();
     }
     private void render(boolean keep) {
         main.removeCallbacks(pulse);uptimeView=liveDetails=liveCounts=null;
@@ -396,7 +419,7 @@ public final class MainActivity extends LibraryUi {
             String primary=!access?"连接无障碍服务":picks.isEmpty()?"选择会话":!saved?"启用自动回复":!tb?"打开读屏设置":"恢复自动回复";
             append(controls,button(primary,true,v->startCore()),12);
             if(!saved&&groups>0&&groups==picks.size())hint(controls,"只勾选了群聊，私聊不会回复。");
-            if(saved&&!tb)hint(controls,"已记住。用系统快捷键开启 TalkBack 即可运行。");
+            if(saved&&!tb)hint(controls,"已授权。绑定快捷方式后，同时长按音量＋和音量－约 3 秒启停 TalkBack。");
             if(saved&&tb&&!GroupDesk.result().isEmpty())
                 hint(controls,GroupDesk.result().split("\n",2)[0]);
         }
@@ -651,8 +674,8 @@ public final class MainActivity extends LibraryUi {
                 boolean newer=release!=null&&Release.compare(release.version,Release.VERSION)>0;
                 AlertDialog.Builder d=new AlertDialog.Builder(this)
                     .setTitle(newer?"发现 Android "+release.version:"版本更新")
-                    .setMessage(!ok?"暂时无法查看发布页。内测期间请联系你获取安装包的朋友。":release==null?
-                        "最近的正式发布里没有找到安卓安装包。":newer?
+                    .setMessage(!ok?"暂时无法检查更新。可在发布页查看测试版。":release==null?
+                        "暂无正式版，请点「发布页」查看安卓测试版。":newer?
                         "将由浏览器下载新版 APK，请按系统提示确认安装。更新前请先停止内核并保存设置。":
                         "未发现比 "+Release.VERSION+" 更新的安卓安装包。")
                     .setNegativeButton("关闭",null).setNeutralButton("发布页",(x,i)->openSite(Release.PAGE));
@@ -668,10 +691,10 @@ public final class MainActivity extends LibraryUi {
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.console_icon);
         icon.setBackground(shape(WHITE,14));icon.setClipToOutline(true);title.addView(icon,dp(54),dp(54));
         LinearLayout caption=stack(false);caption.setPadding(dp(12),0,0,0);
-        line(caption,"鲸鲸",19,INK,true,0);hint(caption,"Android "+Release.VERSION+" · 内测版");grow(title,caption);
+        line(caption,"鲸鲸",19,INK,true,0);hint(caption,"Android "+Release.VERSION+" · 公开测试版");grow(title,caption);
         append(box,title,0);
         append(box,button("检查更新",true,v->checkUpdate((TextView)v)),15);
-        hint(box,"内测期间由邀请人提供安装包。项目公开发布后可在这里检查更新。");
+        hint(box,"目前仍在测试阶段，尚非正式版。「检查更新」仅查正式版，测试版请到下方发布页下载。");
         LinearLayout site=card(12);line(site,"项目与支持",19,INK,true,0);
         pair(site,button("项目官网",false,v->openSite(Release.SITE)),button("赞助团队",false,v->openSite(Release.SPONSOR)));
         hint(site,"赞助会打开项目团队的爱发电页面，完全自愿。");
