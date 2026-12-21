@@ -245,9 +245,10 @@ public class HostChecks {
         check(Release.select("[]")==null,"no releases yet");
         check("https://wgirl.zyyc.cc/".equals(Release.SITE),"official website");
         check("whalegirl12/whale_girl_android".equals(Release.REPO),"independent Android repository");
-        String name="WhaleGirl-0.7.4.apk";
+        check("0.8.0".equals(Release.VERSION)&&Release.compare("0.7.4",Release.VERSION)<0,"upgrade from 0.7.x");
+        String name="WhaleGirl-"+Release.VERSION+".apk";
         v.put("assets",new JSONArray().put(new JSONObject().put("name",name).put("browser_download_url",Release.PAGE+"/download/android-test/"+name)));
-        check("0.7.4".equals(Release.select(new JSONArray().put(v).toString()).version),"recognize universal artifact");
+        check(Release.VERSION.equals(Release.select(new JSONArray().put(v).toString()).version),"recognize universal artifact");
     }
     static void personas() throws Exception {
         String[] fields={"星星","星星","18","作家","理性","银发","海边","短句","用口语"};
@@ -281,7 +282,62 @@ public class HostChecks {
         check(DiagnosticEvents.lengthBand(40)==1&&DiagnosticEvents.lengthBand(41)==2&&
                 DiagnosticEvents.lengthBand(121)==3&&DiagnosticEvents.lengthBand(251)==4,"coarse length only");
     }
+    static void setup(){
+        SetupPlan blank=new SetupPlan(true,true,true,false,false,false,false,0,false);
+        check(blank.readyCount()==1,"a preinstalled reader alone does not pass setup");
+        check(blank.afterDevice()==SetupPlan.DEVICE&&!blank.canReview(),"blank device cannot skip permission checks");
+        for(int flags=0;flags<64;flags++){
+            SetupPlan p=new SetupPlan((flags&1)==0,(flags&2)==0,(flags&4)==0,(flags&8)==0,
+                (flags&16)==0,(flags&32)==0,true,1,true);
+            check(p.environment()==(flags==0)&&p.canReview()==(flags==0),"check all prerequisites");
+            check(!p.needsCheck(false,true),"installed user keeps access to home after a service disconnects");
+            check(!p.needsCheck(false,false),"never reset an approved configuration");
+            int n=((flags&4)==0?1:0)+((flags&24)==0?1:0)+((flags&32)==0?1:0);
+            check(p.readyCount()==n&&p.setupReady()==(n==3),"three independent cards");
+            check(p.afterDevice()==(n==3?SetupPlan.DONE:SetupPlan.DEVICE),"no skip on return");
+            for(int dest=SetupPlan.MODEL;dest<=SetupPlan.REVIEW;dest++)
+                check(p.route(dest)==(n==3?dest:SetupPlan.DEVICE),"no bypass via restored tab or home");
+        }
+        for(int n=0;n<=6;n++){
+            SetupPlan p=new SetupPlan(true,true,true,true,true,true,true,n,false);
+            boolean count=n>0&&n<=5;
+            check(p.canReview()==count&&p.afterDevice()==(count?SetupPlan.REVIEW:SetupPlan.CHATS),"bounded chat count");
+            check(!p.approved&&p.mayFinish()==count,"selected is not approved");
+        }
+        SetupPlan justGranted=new SetupPlan(true,true,true,true,false,true,false,0,false);
+        check(!justGranted.notifications()&&justGranted.readyCount()==2&&!justGranted.setupReady(),"grant without service");
+        for(int flags=0;flags<16;flags++){
+            boolean stage=(flags&1)!=0,key=(flags&2)!=0,cards=(flags&4)!=0,roles=(flags&8)!=0;
+            boolean keep=SetupPlan.keepHome(stage,key,cards,roles);
+            check(keep==(flags!=0&&!stage),"keep existing data without skipping an in-progress wizard");
+        }
+        SetupPlan readyToSave=new SetupPlan(true,true,true,true,true,true,true,1,false);
+        check(readyToSave.mayFinish()&&!readyToSave.approved,"finish independently of sending");
+        check(readyToSave.needsCheck(false,false),"fresh setup requires all three checks");
+        check(!readyToSave.needsCheck(true,false),"verified prerequisites admit the next step");
+        check(!justGranted.mayFinish()&&justGranted.needsCheck(true,false),"lost service blocks incomplete setup");
+        check(!justGranted.needsCheck(true,true),"finished setup returns to original home when services disconnect");
+        check(!blank.needsCheck(true,true),"changing settings never restarts a completed guide");
+        check(!blank.mayFinish(),"no finish without config");
+        check(readyToSave.offerShortcut(true,false,false,false,true),"first finish presents the volume tip");
+        check(!readyToSave.offerShortcut(false,false,false,false,true),"no early tip");
+        check(!readyToSave.offerShortcut(true,true,false,false,true),"home re-entry is quiet");
+        check(readyToSave.offerShortcut(true,true,true,false,true),"restore the visible dialog after rotation");
+        check(!readyToSave.offerShortcut(true,false,false,true,true),"no busy overlay");
+        check(!readyToSave.offerShortcut(true,false,false,false,false),"no overlay on other tabs");
+        check(!blank.offerShortcut(true,false,false,false,true),"do not prompt on missing config");
+        check(readyToSave.shortcutHint(false,false)==SetupPlan.Hint.CONFIRM,"never claim approval before review");
+        check(justGranted.shortcutHint(false,false)==SetupPlan.Hint.MISSING,"unbound listener blocks startup");
+        SetupPlan enabled=new SetupPlan(true,true,true,true,true,true,true,1,true);
+        check(enabled.shortcutHint(false,false)==SetupPlan.Hint.READY,"approved, waiting for key chord");
+        check(enabled.shortcutHint(false,true)==SetupPlan.Hint.QUIET,"do not promise start during quiet hours");
+        check(enabled.shortcutHint(true,false)==SetupPlan.Hint.RESTART,"reader already running");
+        SetupPlan noKey=new SetupPlan(true,true,true,true,true,true,false,1,false);
+        check(!noKey.canReview()&&noKey.afterDevice()==SetupPlan.MODEL,"saved card without key");
+        check(ChatRule.defaultMode(false)==ChatRule.ALL&&ChatRule.defaultMode(true)==ChatRule.MENTION,"wizard reply defaults");
+    }
     public static void main(String[] args) throws Exception {
+        setup();
         diagnostics();
         rules(); chat(); cards(); releases(); personas(); turnTests(); model(); System.out.println("PASS: "+count+" checks");
     }

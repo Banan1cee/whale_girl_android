@@ -57,16 +57,19 @@ final class GroupDesk implements GroupDriver.Port {
         }
         return false;
     }
-    static String readerStatus(Context c){
+    static boolean hasReader(Context c){
         try{
             AccessibilityManager manager=c.getSystemService(AccessibilityManager.class);
             if(manager!=null)for(AccessibilityServiceInfo info:manager.getInstalledAccessibilityServiceList()){
                 ComponentName n=ComponentName.unflattenFromString(String.valueOf(info.getId()));
                 if(n!=null&&TB.equals(n.getPackageName())&&n.getClassName().endsWith(".TalkBackService"))
-                    return "已识别 · 未开启";
+                    return true;
             }
         }catch(RuntimeException ignored){}
-        return "未识别适配的读屏";
+        return false;
+    }
+    static String readerStatus(Context c){
+        return hasReader(c)?"已识别 · 未开启":"未识别适配的读屏";
     }
     static void settings(Context c){
         try{

@@ -8,7 +8,7 @@ import org.json.*;
 
 /** Manual check only. Accept only the Android package naming scheme in this project's releases. */
 final class Release {
-    static final String VERSION="0.7.4";
+    static final String VERSION="0.8.0";
     static final String REPO="whalegirl12/whale_girl_android";
     static final String PAGE="https://github.com/"+REPO+"/releases";
     static final String SITE="https://wgirl.zyyc.cc/", SPONSOR="https://afdian.com/a/Banan1ce";

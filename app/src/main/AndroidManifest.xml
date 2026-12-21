@@ -8,6 +8,7 @@
     <application android:label="鲸鲸" android:icon="@drawable/jingjing"
         android:extractNativeLibs="true" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:theme="@style/WhaleTheme" android:supportsRtl="true">
+        <activity android:name=".DeviceActivity" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize" android:launchMode="singleTop">
             <intent-filter>

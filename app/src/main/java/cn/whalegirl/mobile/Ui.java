@@ -172,9 +172,30 @@ abstract class Ui extends Activity {
         copy.setOnClickListener(v->sw.performClick());row.addView(sw);append(box,row,0);
         return sw;
     }
+    boolean setupMode;
+    void setupChrome(boolean enabled){
+        setupMode=enabled;
+        rail.setVisibility(enabled?View.GONE:View.VISIBLE);
+        if(enabled)guideBar.setVisibility(View.GONE);
+    }
+    void stepHeader(int step,String name){
+        LinearLayout title=stack(true);
+        grow(title,label(name,23,INK,true));
+        title.addView(label((step+1)+" / 4",15,BLUE,true));
+        append(page,title,20);
+        LinearLayout meter=stack(true);append(page,meter,12);
+        for(int i=0;i<4;i++){
+            View bar=new View(this);
+            bar.setBackground(shape(i<=step?BLUE:0xffd4e1ee,3));
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(4),1);
+            if(i>0)size.leftMargin=dp(5);
+            meter.addView(bar,size);
+        }
+    }
     void shell() {
         root=stack(false);root.setBackgroundColor(BG);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        // Only the dedicated, non-exported device checklist has no personal content.
+        if(!(this instanceof DeviceActivity))getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         View status=new View(this);status.setBackgroundColor(NAVY);root.addView(status,-1,0);
         LinearLayout bar=stack(true);
         bar.setBackgroundColor(NAVY);bar.setMinimumHeight(dp(68));
@@ -197,7 +218,7 @@ abstract class Ui extends Activity {
                 v.setPadding(pad.left,0,pad.right,pad.bottom);
                 if(status.getLayoutParams().height!=pad.top)status.setLayoutParams(lp(-1,pad.top));
                 boolean typing=insets.isVisible(WindowInsets.Type.ime());
-                rail.setVisibility(typing?View.GONE:View.VISIBLE);
+                rail.setVisibility(typing||setupMode?View.GONE:View.VISIBLE);
                 bar.setVisibility(typing?View.GONE:View.VISIBLE);
                 return insets;
             });

@@ -9,7 +9,7 @@ import android.widget.*;
 import java.util.*;
 import java.util.function.Consumer;
 
-abstract class ChatsUi extends Ui {
+abstract class ChatsUi extends LogUi {
     Store store;
     abstract void show(int target);
     String value(EditText f) { return Policy.clean(f.getText()); }

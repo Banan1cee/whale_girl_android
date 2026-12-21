@@ -9,7 +9,7 @@ if (!$JsonJar) {
 }
 if ((Get-FileHash $JsonJar).Hash -ne '3CF6CD6892E32E2B4C1C39E0F52F5248A2F5B37646FDFBB79A66B46B618414ED') { throw 'Unexpected JSON library.' }
 $src=Join-Path $PSScriptRoot '..\app\src\main\java\cn\whalegirl\mobile'
-javac -encoding UTF-8 --release 8 -Xlint:-options -cp $JsonJar -d $OutDir "$src\DiagnosticEvents.java" "$src\Policy.java" "$src\Persona.java" "$src\Release.java" "$src\TurnTracker.java" "$src\LineText.java" "$src\Model.java" "$src\DialogueMemory.java" "$src\MemoryJournal.java" "$PSScriptRoot\..\tests\MemoryChecks.java" "$src\ChatMatch.java" "$src\ChatRule.java" "$src\Providers.java" "$PSScriptRoot\..\tests\HostChecks.java"
+javac -encoding UTF-8 --release 8 -Xlint:-options -cp $JsonJar -d $OutDir "$src\DiagnosticEvents.java" "$src\SetupPlan.java" "$src\Policy.java" "$src\Persona.java" "$src\Release.java" "$src\TurnTracker.java" "$src\LineText.java" "$src\Model.java" "$src\DialogueMemory.java" "$src\MemoryJournal.java" "$PSScriptRoot\..\tests\MemoryChecks.java" "$src\ChatMatch.java" "$src\ChatRule.java" "$src\Providers.java" "$PSScriptRoot\..\tests\HostChecks.java"
 if ($LASTEXITCODE) { throw 'Test compile failed' }
 java "-Dwhale.assets=$PSScriptRoot\..\app\src\main\assets" -cp "$JsonJar;$OutDir" cn.whalegirl.mobile.HostChecks
 if ($LASTEXITCODE) { throw 'Test failed' }

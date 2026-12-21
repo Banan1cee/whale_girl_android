@@ -8,7 +8,7 @@
 
 **在手机上独立运行的微信文字回复助手**
 
-[下载 0.7.4 测试版](https://github.com/whalegirl12/whale_girl_android/releases/tag/v0.7.4)　·　[首次设置](docs/TESTING.md)　·　[设备兼容](docs/COMPATIBILITY.md)　·　[常见问题](docs/HELP.md)　·　[Windows 版](https://github.com/whalegirl12/whale_girl)
+[下载 0.8.0 测试版](https://github.com/whalegirl12/whale_girl_android/releases/tag/v0.8.0)　·　[首次设置](docs/TESTING.md)　·　[设备兼容](docs/COMPATIBILITY.md)　·　[常见问题](docs/HELP.md)　·　[Windows 版](https://github.com/whalegirl12/whale_girl)
 
 </div>
 
@@ -18,21 +18,27 @@
 
 | 安装包 | 适合的设备 | 大小 |
 | --- | --- | ---: |
-| **[通用版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.4/WhaleGirl-0.7.4.apk)** | 不确定芯片架构时选这个，包含 ARM 和 x86 的 32 位、64 位库 | 39.5 MB |
-| **[ARM64 版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.4/WhaleGirl-0.7.4-arm64-v8a.apk)** | 支持 `arm64-v8a` 的安卓手机，下载体积更小 | 17.8 MB |
+| **[通用版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.0/WhaleGirl-0.8.0.apk)** | 不确定芯片架构时选这个，包含 ARM 和 x86 的 32 位、64 位库 | 39.6 MB |
+| **[ARM64 版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.0/WhaleGirl-0.8.0-arm64-v8a.apk)** | 支持 `arm64-v8a` 的安卓手机，下载体积更小 | 17.9 MB |
 
-两个包功能、签名和七套人设相同，**任选一个**。无需加入仓库即可下载。只建议在备用设备和知情同意的会话中试用。[鲸鲸官网](https://wgirl.zyyc.cc/downloads/#android) · [文件校验值](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.4/SHA256SUMS.txt) · [版本记录](docs/CHANGELOG.md)
+两个包功能、签名和七套人设相同，**任选一个**。无需加入仓库即可下载。只建议在备用设备和知情同意的会话中试用。[鲸鲸官网](https://wgirl.zyyc.cc/downloads/#android) · [文件校验值](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.0/SHA256SUMS.txt) · [版本记录](docs/CHANGELOG.md)
 
 已在 **OPPO Reno Ace · Android 12 · 微信 8.0.81** 上验证过同系列版本的私聊、群聊和来回切换。请保持竖屏，平板横屏暂不支持。原生鸿蒙 5 及以上暂不支持。安装前请查看[设备与系统要求](docs/COMPATIBILITY.md)。
 
-## 第一次使用
+## 安装和升级
 
-在应用左上角点「教程」，或在状态页右下角点「使用教程」。
+**已经配置过鲸鲸**　保存修改、暂停回复并关闭 TalkBack，直接覆盖安装同签名的 0.8.0。打开后进入状态页。请核对服务连接和回复名单，切勿卸载或清除数据。
 
-1. 在 **设置 → API 接入 · 聊天** 选择服务商，填写自己的密钥，选择模型并保存。
-2. 在 **会话** 添加一个私聊，使用微信里的完整备注，选定人设与回复方式。
-3. 在系统里允许通知使用权并开启 **鲸鲸 · 微信自动发送**。回到 **状态 → 监听范围**，核对名单后确认启用。
-4. 保持手机竖屏、亮屏解锁，在鲸鲸状态页开启 **Google TalkBack**。看到「等待微信通知」后，请测试对象发一条新文字。
+**首次使用**　请先保持 TalkBack 关闭，按引导完成四步。
+
+1. **设备检查**　允许「鲸鲸 · 微信通知助手」读取通知，开启「鲸鲸 · 微信自动发送」无障碍服务。等两项都已连接、Google TalkBack 已识别后再继续。遇到问题可点右上角「日志」。
+2. **连接 AI**　选择服务商和模型，填写自己的 API Key。不要把密钥发给他人。
+3. **选择一个会话**　填微信好友备注，或填完整群名和自己的群昵称。群聊默认仅在被 @ 时回复。人设和更多会话可稍后修改。
+4. **确认配置**　核对模型与回复对象，点「完成」回到首页。此时只保存设置。音量键提示仅自动弹出一次，以后在「教程 → 音量键图解」查看。
+
+准备好实发后，点图解中的「核对回复名单」或状态页的「启用自动回复」。核对名单、数据使用和模型费用后，再点「确认并启用」。授权会保留。
+
+保持手机竖屏、亮屏解锁，在鲸鲸状态页开启 Google TalkBack。看到「等待微信通知」后，请测试对象发一条新文字。
 
 **同时长按音量＋和音量－约 3 秒**，可开启或关闭 TalkBack。首次使用请先在系统「无障碍 → TalkBack → 快捷方式」绑定音量键。机型不同，菜单和按键操作可能有差异。 [Google 操作说明](https://support.google.com/accessibility/answer/6007100?hl=zh-Hans)
 

@@ -13,7 +13,41 @@ import java.util.*;
 
 public final class MainActivity extends LibraryUi {
     private static final String REVIEW_PRIVATE="cn.whalegirl.mobile.REVIEW_PRIVATE";
+    private static final int DEVICE_REQUEST=752,AI_PAGE=8,PEOPLE_PAGE=9,REVIEW_PAGE=10;
     private int tab;
+    private boolean checkingDevice;
+    private Dialog shortcutTip;
+    private boolean restoreTip;
+    private static final String SEEN_TIP="volumeTipV1";
+    private boolean requireChecks(){
+        if(checkingDevice)return true;
+        if(busy())return false;
+        if(!SetupDevice.read(this).needsCheck(setupPrefs().getBoolean("passedChecksV2",false),
+                setupPrefs().getBoolean("finishedV2",false)))return false;
+        startStep(SetupPlan.DEVICE);return true;
+    }
+    private SharedPreferences setupPrefs(){return getSharedPreferences("quick_setup",MODE_PRIVATE);}
+    private boolean busy(){return GroupDesk.active()||store.enabled||ChatSender.reading()||TouchTrial.active();}
+    private boolean modelPage(){return tab==2||tab==AI_PAGE;}
+    private void startStep(int step){
+        if(busy()){show(0);toast("请先暂停正在运行的任务");return;}
+        if(checkingDevice)return;
+        step=SetupDevice.read(this).route(step);
+        if(step==SetupPlan.DONE){finishSetup();return;}
+        setupPrefs().edit().putInt("stage",step).apply();
+        if(step==SetupPlan.DEVICE){
+            checkingDevice=true;
+            startActivityForResult(new Intent(this,DeviceActivity.class),DEVICE_REQUEST);
+        }else show(AI_PAGE+step-1);
+    }
+    private void finishSetup(){
+        setupPrefs().edit().putInt("stage",SetupPlan.DONE).putBoolean("finishedV2",true).apply();show(0);
+    }
+    private void backStep(){
+        if(tab==AI_PAGE)startStep(SetupPlan.DEVICE);
+        else if(tab==PEOPLE_PAGE)startStep(SetupPlan.MODEL);
+        else if(tab==REVIEW_PAGE)startStep(SetupPlan.CHATS);
+    }
     private boolean legacy,updating;
     private TextView uptimeView,liveDetails,liveCounts;
     private final Runnable pulse=new Runnable(){
@@ -25,20 +59,6 @@ public final class MainActivity extends LibraryUi {
             main.postDelayed(this,1000);
         }
     };
-    private static final int SAVE_LOG=741;
-    private String pendingLog;
-    private android.net.Uri savedLog;
-    @Override public void onWindowFocusChanged(boolean focus){
-        super.onWindowFocusChanged(focus);
-        if(focus&&savedLog!=null)offerShare();
-    }
-    private void offerShare(){
-        if(isFinishing()||isDestroyed()||!hasWindowFocus()||savedLog==null)return;
-        android.net.Uri uri=savedLog;savedLog=null;
-        new AlertDialog.Builder(this).setTitle("已保存 TXT")
-            .setMessage("可以私发文件给维护者。请补充出错时间及操作步骤，无需提供聊天截图。")
-            .setNegativeButton("完成",null).setPositiveButton("分享文件",(d,i)->shareLog(null,uri)).show();
-    }
     private boolean testing;
     private EditText url,secret;
     private TextView serviceView,modelView,hostView;
@@ -51,14 +71,29 @@ public final class MainActivity extends LibraryUi {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         store=Store.get(this);
+        SharedPreferences setup=setupPrefs();
+        if(SetupPlan.keepHome(setup.contains("stage"),!store.config.sealed.isEmpty(),
+                !store.config.rules.isEmpty(),!store.customRoles.isEmpty())){
+            // Returning users go straight to the console. Leave their model, cards and consent untouched.
+            setup.edit().putInt("stage",SetupPlan.DONE).putBoolean("finishedV2",true)
+                    .putBoolean(SEEN_TIP,true).apply();
+        }
         Diagnostics.prune(this);
-        if(state!=null)pendingLog=state.getString("pendingLog");
+        checkingDevice=state!=null&&state.getBoolean("checkingDevice");
+        restoreTip=state!=null&&state.getBoolean("shortcutTip");
         shell();
         show(state==null?(DraftAlert.ACTION.equals(getIntent().getAction()) ? 1 : 0):state.getInt("tab",0));
+        if(requireChecks())return;
         if(state==null&&REVIEW_PRIVATE.equals(getIntent().getAction()))main.post(this::reviewPrivate);
+        if(state==null&&tab==0&&!busy()&&!TalkBackLink.approved(this)&&!setupPrefs().getBoolean("finishedV2",false)
+                &&(getIntent().getAction()==null||Intent.ACTION_MAIN.equals(getIntent().getAction()))){
+            int saved=setupPrefs().getInt("stage",SetupPlan.DEVICE);
+            if(saved>=0&&saved<SetupPlan.DONE)startStep(saved);
+        }
     }
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if(tab>=AI_PAGE||requireChecks())return;
         if(REVIEW_PRIVATE.equals(intent.getAction())){
             if(tab==2){toast("请先保存设置");return;}
             show(0);main.post(this::reviewPrivate);return;
@@ -79,23 +114,45 @@ public final class MainActivity extends LibraryUi {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("tab",tab);
-        if(pendingLog!=null)state.putString("pendingLog",pendingLog);
+        state.putBoolean("checkingDevice",checkingDevice);
+        state.putBoolean("shortcutTip",shortcutTip!=null&&shortcutTip.isShowing());
     }
     @Override protected void onResume() {
         super.onResume();
         WeChatListener.reconnect(this,false);
-        store.ui=() -> { if(tab==0||tab==1||tab==5||tab==6)render(true); };
-        if(tab==0||tab==1||tab==5||tab==6)render(true);
+        if(isFinishing()||requireChecks())return;
+        store.ui=() -> {
+            if(shortcutTip!=null&&busy())shortcutTip.dismiss();
+            if(tab>=AI_PAGE&&busy()){finishSetup();return;}
+            if(tab==0||tab==1||tab==5||tab==6||tab==REVIEW_PAGE)render(true);
+        };
+        if(tab==0||tab==1||tab==5||tab==6||tab==REVIEW_PAGE)render(true);
+    }
+    @Override protected void onPostResume(){
+        super.onPostResume();
+        if((tab==0&&!checkingDevice&&Intent.ACTION_MAIN.equals(getIntent().getAction()))||restoreTip)
+            offerShortcut();
+    }
+    @Override protected void onDestroy(){
+        if(shortcutTip!=null)shortcutTip.dismiss();
+        super.onDestroy();
     }
     @Override protected void onPause() { store.ui=null;main.removeCallbacks(pulse);super.onPause(); }
     @Override public void onBackPressed(){
-        if(tab==0)super.onBackPressed();else show(0);
+        if(tab>=AI_PAGE)backStep();else if(tab==0)super.onBackPressed();else show(0);
     }
     @Override void show(int index) {
         if(getCurrentFocus()!=null)getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
+        if(index>0&&index!=6&&index!=7&&requireChecks())return;
+        if(index!=0&&shortcutTip!=null)shortcutTip.dismiss();
         tab=index;
+        setupChrome(tab>=AI_PAGE);
         guideBar.setVisibility(tab==0?View.VISIBLE:View.GONE);
         nav.removeAllViews();
+        topAction.setVisibility(tab>=AI_PAGE?View.GONE:View.VISIBLE);
+        if(tab>=AI_PAGE){
+            render(false);return;
+        }
         topAction.setText(tab==7?"返回":"关于");
         topAction.setOnClickListener(v->show(tab==7?0:7));
         String[] titles={"状态","回复箱","设置","会话","人设","微信桥接","诊断","关于"};
@@ -127,12 +184,12 @@ public final class MainActivity extends LibraryUi {
         hint(steps,"先在系统设置搜索 TalkBack。部分 nova 5 Pro、红魔机型反馈没有预装。找不到时，先确认系统是否支持安装或启用 TalkBack。");
         hint(steps,"本机读屏 · "+(GroupDesk.on(this)?"TalkBack 已开启":GroupDesk.readerStatus(this)));
         hint(steps,"有用户在 Redmi K60 Pro（澎湃 OS 3.05）上运行成功，其他机型以实测为准。");
-        line(steps,"1　设置模型",16,INK,true,12);
-        hint(steps,"在「设置」选服务商和模型，填入自己的 API Key，点「保存聊天模型」。");
-        line(steps,"2　选一个测试会话",16,INK,true,12);
-        hint(steps,"在「会话」添加好友或群，名称与微信一致。在「状态 → 监听范围」勾选。群聊默认仅回复 @。");
-        line(steps,"3　授权并启用",16,INK,true,12);
-        hint(steps,"开启通知使用权和「鲸鲸 · 微信自动发送」，核对名单再确认启用。会真实发送并可能产生模型费用。");
+        line(steps,"1　连接服务",16,INK,true,12);
+        hint(steps,"允许通知使用权，开启「鲸鲸 · 微信自动发送」。等两项连接，并确认能识别 Google TalkBack。配置时先关掉 TalkBack。");
+        line(steps,"2　连接 AI，选择会话",16,INK,true,12);
+        hint(steps,"选择服务商和模型，填入 API Key。再输入微信好友备注或完整群名。群聊默认仅回复 @，需要填自己的群昵称。");
+        line(steps,"3　确认回复名单",16,INK,true,12);
+        hint(steps,"完成引导后点「核对回复名单」，或在状态页点「启用自动回复」。核对后确认启用，会真实发送并可能产生模型费用。");
         line(steps,"4　用音量键启停 TalkBack",16,INK,true,12);
         notice(steps,"同时长按音量＋和音量－约 3 秒。再次长按约 3 秒可关闭。",false,7);
         hint(steps,"没反应？在系统「无障碍 → TalkBack → 快捷方式」绑定音量键。读屏时单击选中、双击执行、双指滚动。");
@@ -142,6 +199,7 @@ public final class MainActivity extends LibraryUi {
         hint(steps,"遇到问题先记下时间，关闭 TalkBack，再到「诊断」导出日志。没有 TalkBack 也能导出。");
         new AlertDialog.Builder(this).setTitle("鲸鲸使用教程").setView(body)
                 .setNeutralButton("导出诊断日志",(d,i)->previewLog())
+                .setNegativeButton("音量键图解",(d,i)->showShortcut(false))
                 .setPositiveButton("知道了",null).show();
     }
     private void render(boolean keep) {
@@ -157,6 +215,9 @@ public final class MainActivity extends LibraryUi {
             case 5:bridge();break;
             case 6:diagnostics();break;
             case 7:about();break;
+            case AI_PAGE:setupModel();break;
+            case PEOPLE_PAGE:setupPeople();break;
+            case REVIEW_PAGE:setupReview();break;
             default:home();
         }
         page.requestFocus();
@@ -228,6 +289,9 @@ public final class MainActivity extends LibraryUi {
         }),8);
     }
     private void startCore(){
+        SetupPlan plan=SetupDevice.read(this);
+        if(!plan.setupReady()){startStep(SetupPlan.DEVICE);return;}
+        if(!plan.environment()){toast(plan.issue());return;}
         if(!ChatSender.connected()){senderPermission();return;}
         List<ChatRule> targets=TalkBackLink.selected(this);
         if(targets.isEmpty()){show(3);toast("请勾选要回复的会话");return;}
@@ -265,7 +329,8 @@ public final class MainActivity extends LibraryUi {
             "会发给 "+java.net.URI.create(store.config.url).getHost()+"，可能计费并以你的微信实际发送。请只用于知情同意且名称唯一的会话。";
         AlertDialog review=new AlertDialog.Builder(this).setTitle(targets.size()==1&&!targets.get(0).group?"只自动回复这个私聊？":"开启自动回复？")
             .setMessage(text).setNegativeButton("取消",null).setPositiveButton("确认并启用",(d,i)->{
-                if(rev!=store.revision||!original.equals(TalkBackLink.selected(this))||!ChatSender.connected()
+                if(!SetupDevice.read(this).canReview()
+                        ||rev!=store.revision||!original.equals(TalkBackLink.selected(this))||!ChatSender.connected()
                         ||GroupDesk.active()||store.enabled||TouchTrial.active()||ChatSender.reading()
                         ||!TalkBackLink.authorize(this,targets)){
                     toast("状态已变化，请重新确认");return;
@@ -411,6 +476,163 @@ public final class MainActivity extends LibraryUi {
         Store.Config c=store.config;
         return c.quiet?hour(c.quietStart)+" – "+hour(c.quietEnd):"关闭";
     }
+    private void setupModel(){
+        stepHeader(1,"连接 AI");
+        modelForm(store.config,true);
+    }
+    private void setupPeople(){
+        stepHeader(2,"选择一个会话");
+        LinearLayout box=card(14);
+        if(!store.config.rules.isEmpty()){
+            for(ChatRule r:store.config.rules.values()){
+                if(r.mode==ChatRule.OFF||!store.roles.containsKey(r.role))continue;
+                pick(box,r,(r.group?"群聊":"私聊")+"  ·  "+r.name,()->render(true));
+            }
+            if(!TalkBackLink.selected(this).isEmpty()){
+                pair(page,button("上一步",false,v->backStep()),button("下一步",true,v->startStep(SetupPlan.REVIEW)));
+                return;
+            }
+        }
+        boolean[] group={false};
+        LinearLayout type=stack(true);append(box,type,0);
+        EditText title=input(box,"微信会话名称","好友备注或完整群名","",1,128);
+        LinearLayout nickBox=stack(false);append(box,nickBox,0);
+        EditText nick=input(nickBox,"我的群昵称","用于识别群里的 @ 消息","",1,64);
+        Runnable[] redraw=new Runnable[1];
+        redraw[0]=()->{
+            type.removeAllViews();
+            for(int i=0;i<2;i++){
+                boolean g=i==1;
+                if(g)type.addView(new Space(this),dp(8),1);
+                grow(type,button(g?"群聊":"私聊",g==group[0],v->{group[0]=g;redraw[0].run();}));
+            }
+            title.setHint(group[0]?"完整群名":"微信好友备注");
+            nickBox.setVisibility(group[0]?View.VISIBLE:View.GONE);
+        };
+        redraw[0].run();
+        pair(page,button("上一步",false,v->backStep()),button("保存并继续",true,v->{
+            if(requireChecks()||busy())return;
+            try{
+                ChatRule r=new ChatRule(value(title),group[0],group[0]?value(nick):"",
+                        ChatRule.defaultMode(group[0]),"",ChatRule.DEFAULT,"");
+                Map<String,ChatRule> rules=new LinkedHashMap<>(store.config.rules);
+                if(rules.containsKey(r.name)){toast("已存在同名会话，请直接勾选");return;}
+                if(TalkBackLink.selected(this).size()>=FollowState.MAX_CHATS){toast("最多同时选择五个会话");return;}
+                rules.put(r.name,r);
+                store.saveRules(rules.values());
+                GroupDesk.pref(this).edit().putBoolean("pick_"+r.token,true).apply();
+                TalkBackLink.selectionChanged();
+                startStep(SetupPlan.REVIEW);
+            }catch(IllegalArgumentException ex){toast(ex.getMessage());}
+            catch(Exception ex){toast("未能保存会话，请重试");}
+        }));
+    }
+    private void setupReview(){
+        stepHeader(3,"确认配置");
+        LinearLayout list=card(14);
+        item(list,R.drawable.ic_spark,"AI 模型",store.config.model,true,v->startStep(SetupPlan.MODEL));
+        for(ChatRule r:TalkBackLink.selected(this)){
+            rule(list,8,LINE);
+            ChatRule.Role role=store.roles.get(r.role);
+            item(list,R.drawable.ic_person,r.name,(r.group?"群聊":"私聊")+" · "+r.label()+
+                (role==null?"":" · "+role.title),true,v->startStep(SetupPlan.CHATS));
+        }
+        hint(page,"完成后回到首页，不会自动发送消息。");
+        pair(page,button("上一步",false,v->backStep()),button("完成",true,v->{
+            if(requireChecks())return;
+            SetupPlan current=SetupDevice.read(this);
+            if(!current.mayFinish()){startStep(current.afterDevice());return;}
+            finishSetup();
+            offerShortcut();
+        }));
+    }
+    private void offerShortcut(){
+        if(isFinishing()||isDestroyed()||checkingDevice||shortcutTip!=null)return;
+        boolean restored=restoreTip;restoreTip=false;
+        if(!SetupDevice.read(this).offerShortcut(setupPrefs().getBoolean("finishedV2",false),
+                setupPrefs().getBoolean(SEEN_TIP,false),restored,busy(),tab==0))return;
+        showShortcut(true);
+    }
+    private TextView keyCap(String text){
+        TextView key=label(text,17,WHITE,true);
+        key.setGravity(Gravity.CENTER);
+        key.setPadding(dp(5),dp(12),dp(5),dp(12));
+        key.setBackground(border(0xff244c76,12,0xff7c9fc4));
+        key.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return key;
+    }
+    private void showShortcut(boolean once){
+        if(isFinishing()||isDestroyed()||shortcutTip!=null)return;
+        SetupPlan plan=SetupDevice.read(this);
+        SetupPlan.Hint mode=plan.shortcutHint(GroupDesk.on(this),store.config.resting());
+        Dialog tip=new Dialog(this);
+        tip.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView viewport=new ScrollView(this);
+        LinearLayout box=stack(false);
+        box.setPadding(dp(20),dp(20),dp(20),dp(16));
+        box.setBackground(shape(WHITE,22));
+        viewport.addView(box,-1,-2);
+        LinearLayout top=stack(true);
+        grow(top,label("用音量键启停鲸鲸",20,INK,true));
+        TextView close=button("×",false,v->tip.dismiss());
+        close.setContentDescription("关闭提示");close.setTextSize(22);
+        close.setPadding(0,0,0,0);close.setBackground(shape(BG,22));
+        top.addView(close,dp(44),dp(44));append(box,top,0);
+        LinearLayout pad=stack(false);
+        pad.setPadding(dp(14),dp(16),dp(14),dp(16));
+        pad.setBackground(shape(0xff123558,16));append(box,pad,12);
+        LinearLayout keys=stack(true);
+        grow(keys,keyCap("音量 ＋"));
+        TextView link=label("和",14,PALE,false);link.setGravity(Gravity.CENTER);
+        link.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        keys.addView(link,dp(36),-2);
+        grow(keys,keyCap("音量 −"));append(pad,keys,0);
+        TextView duration=line(pad,"同时长按约 3 秒",19,WHITE,true,13);
+        duration.setGravity(Gravity.CENTER);
+        duration.setContentDescription("同时长按手机的音量加和音量减键约三秒");
+        line(box,"确认名单后，开启 TalkBack 即可自动回复。",15,INK,true,16);
+        line(box,"再次长按，关闭 TalkBack 并停止回复。",15,SUB,false,6);
+        String action=null;
+        switch(mode){
+            case MISSING:
+                notice(box,plan.issue()+"，请先完成设置。",true,12);break;
+            case CONFIRM:
+                notice(box,"先确认回复名单，音量键联动才会生效。",true,12);
+                if(tab==0&&!busy())action="核对回复名单";break;
+            case QUIET:
+                notice(box,"当前为免打扰时段，请在结束后再开启。",true,12);break;
+            case RESTART:
+                notice(box,GroupDesk.real()?"自动回复已启动。":"读屏已开。如已暂停，请先关闭再开启。",false,12);break;
+            case READY:
+                notice(box,"已授权，请保持手机亮屏解锁。",false,12);break;
+        }
+        hint(box,"按键没反应？在「无障碍 → TalkBack → 快捷方式」绑定音量键。");
+        if(action==null)append(box,button("知道了",true,v->tip.dismiss()),14);
+        else{
+            TextView go=button(action,true,v->{
+                tip.dismiss();
+                if(tab==0&&!busy()&&!TalkBackLink.approved(this)){
+                    startCore();
+                }
+            });
+            go.setFilterTouchesWhenObscured(true);
+            append(box,go,14);
+        }
+        tip.setContentView(viewport);
+        Window w=tip.getWindow();
+        if(w==null)return;
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
+        w.addFlags(WindowManager.LayoutParams.FLAG_SECURE|WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        w.setDimAmount(.46f);
+        w.setTitle("鲸鲸音量键提示");
+        tip.setCanceledOnTouchOutside(true);
+        tip.setOnDismissListener(d->{if(shortcutTip==tip)shortcutTip=null;});
+        shortcutTip=tip;
+        tip.show();
+        int width=getResources().getDisplayMetrics().widthPixels;
+        w.setLayout(Math.min(dp(406),width-dp(32)),ViewGroup.LayoutParams.WRAP_CONTENT);
+        if(once)setupPrefs().edit().putBoolean(SEEN_TIP,true).apply();
+    }
     private void home(){
         Store.Config c=store.config;
         boolean tb=GroupDesk.on(this),access=ChatSender.connected(),follow=TalkBackLink.enabled(this);
@@ -484,63 +706,22 @@ public final class MainActivity extends LibraryUi {
         pair(host,button("运行设置",false,v->show(2)),button("诊断详情",false,v->show(6)));
         footer();
     }
-    private void previewLog(){
-        if(pendingLog!=null){toast("请先完成当前保存");return;}
-        final String report;
-        try{report=Diagnostics.report(this);}
-        catch(RuntimeException unavailable){toast("暂时无法读取日志，请重新打开鲸鲸后再试");return;}
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout column=stack(false);
-        column.setBackgroundColor(WHITE);
-        column.setPadding(dp(20),dp(8),dp(20),dp(12));
-        scroll.addView(column,-1,-2);
-        notice(column,"含机型、版本、服务状态和时间。无聊天正文、群名、联系人、密钥或截图。不会自动上传。",false,6);
-        hint(column,"请先预览。保存后可把 TXT 私发给维护者，附上故障时间和操作步骤。");
-        line(column,report,14,INK,false,10);
-        new AlertDialog.Builder(this).setTitle("预览诊断日志").setView(scroll)
-            .setPositiveButton("保存 TXT",(d,i)->saveLog(report))
-            .setNeutralButton("分享文本",(d,i)->shareLog(report,null))
-            .setNegativeButton("取消",null).show();
-    }
-    private void saveLog(String report){
-        String name="Jingjing-"+new SimpleDateFormat("yyyyMMdd-HHmmss",Locale.ROOT).format(new Date())+".txt";
-        Intent pick=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("text/plain").putExtra(Intent.EXTRA_TITLE,name);
-        pendingLog=report;
-        try{startActivityForResult(pick,SAVE_LOG);}
-        catch(RuntimeException e){pendingLog=null;toast("无法打开文件选择器，可改用分享文本");}
-    }
     @Override protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
-        if(code!=SAVE_LOG)return;
-        final String report=pendingLog;pendingLog=null;
-        if(result!=RESULT_OK)return;
-        final android.net.Uri uri=data==null?null:data.getData();
-        if(report==null||uri==null||!"content".equals(uri.getScheme())){
-            toast("保存位置不可用，请重新导出");return;
+        if(code!=DEVICE_REQUEST)return;
+        checkingDevice=false;
+        if(result!=RESULT_OK){
+            // Back leaves first-time setup entirely. It must never unlock the home tabs.
+            if(setupPrefs().getBoolean("finishedV2",false)){finishSetup();return;}
+            if(!setupPrefs().getBoolean("passedChecksV2",false)||!SetupDevice.read(this).setupReady())finish();
+            return;
         }
-        new Thread(()->{
-            try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
-                if(out==null)throw new java.io.IOException();
-                out.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }catch(Exception e){
-                main.post(()->toast("保存失败，请换到本机下载目录或分享文本"));return;
-            }
-            main.post(()->{
-                if(isFinishing()||isDestroyed()){toast("诊断日志已保存");return;}
-                savedLog=uri;offerShare();
-            });
-        },"save-diagnostics").start();
-    }
-    private void shareLog(String text,android.net.Uri file){
-        Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain");
-        if(file==null)send.putExtra(Intent.EXTRA_TEXT,text);
-        else{
-            send.putExtra(Intent.EXTRA_STREAM,file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            send.setClipData(ClipData.newRawUri("鲸鲸诊断日志",file));
-        }
-        try{startActivity(Intent.createChooser(send,"分享鲸鲸诊断日志"));}
-        catch(RuntimeException e){toast("无法分享，请使用文件管理器发送已保存的 TXT");}
+        if(busy()){finishSetup();return;}
+        SetupPlan live=SetupDevice.read(this);
+        if(!live.setupReady()){startStep(SetupPlan.DEVICE);return;}
+        setupPrefs().edit().putBoolean("passedChecksV2",true).apply();
+        if(setupPrefs().getBoolean("finishedV2",false)){finishSetup();return;}
+        startStep(live.afterDevice());
     }
     private void diagnostics(){
         heading("运行诊断","查看本机的运行结果和连接状态。");
@@ -668,11 +849,15 @@ public final class MainActivity extends LibraryUi {
         if (Build.VERSION.SDK_INT<33) toast("回复已复制");
     }
     private void save(boolean test) {
+        if(requireChecks())return;
         try {
             String base=baseUrl();
             if (!base.equals(chosenBase) || choice.isEmpty()) { toast("请先从列表选择模型"); return; }
-            store.save(base,choice,value(secret),store.config.memory);
+            boolean quick=tab==AI_PAGE;
+            if(!quick||!value(secret).isEmpty()||!base.equals(store.config.url)||!choice.equals(store.config.model)
+                    ||store.config.sealed.isEmpty())store.save(base,choice,value(secret),store.config.memory);
             secret.setText("");
+            if(!test&&quick){startStep(SetupPlan.CHATS);return;}
             if (!test) { show(0); toast("已保存，请到状态页启动内核"); return; }
             secret.setHint("已保存，留空沿用");
             testing=true;
@@ -685,8 +870,11 @@ public final class MainActivity extends LibraryUi {
                 String display=result;
                 main.post(() -> {
                     testing=false;
-                    if (!isFinishing() && !isDestroyed() && store.config==c && tab==2)
-                        new AlertDialog.Builder(this).setTitle("模型测试").setMessage(display).setPositiveButton("知道了",null).show();
+                    if(!isFinishing()&&!isDestroyed()&&store.config==c&&modelPage()){
+                        AlertDialog resultWindow=new AlertDialog.Builder(this).setTitle("模型测试").setMessage(display)
+                            .setPositiveButton("知道了",null).create();
+                        stretch(resultWindow);resultWindow.show();
+                    }
                 });
             },"WhaleModelTest").start();
         } catch (IllegalArgumentException e) { toast(e.getMessage()); }
@@ -708,7 +896,7 @@ public final class MainActivity extends LibraryUi {
         modelView.setText((choice.isEmpty()?"请先获取列表":choice)+"    ˅");
         serviceView.setText(provider.name+"    ˅");
         hostView.setText(provider.base);
-        hostView.setVisibility(provider.custom()?View.GONE:View.VISIBLE);
+        hostView.setVisibility(provider.custom()||tab==AI_PAGE?View.GONE:View.VISIBLE);
         customView.setVisibility(provider.custom()?View.VISIBLE:View.GONE);
     }
     private void selectModel() {
@@ -732,7 +920,7 @@ public final class MainActivity extends LibraryUi {
                     List<String> list=Model.catalog(base,key);
                     main.post(() -> {
                         testing=false;
-                        if (isFinishing() || isDestroyed() || tab!=2 || field!=modelView || !base.equals(baseUrl())) return;
+                        if (isFinishing() || isDestroyed() || !modelPage() || field!=modelView || !base.equals(baseUrl())) return;
                         if (list.isEmpty()) { toast("没有可选模型，已保留原列表"); return; }
                         available.clear(); available.addAll(list);
                         if (!list.contains(choice)) choice="";
@@ -741,7 +929,7 @@ public final class MainActivity extends LibraryUi {
                 } catch (Exception e) {
                     main.post(() -> {
                         testing=false;
-                        if (!isDestroyed() && tab==2 && field==modelView && base.equals(baseUrl()))
+                        if (!isDestroyed() && modelPage() && field==modelView && base.equals(baseUrl()))
                             toast("未能获取模型，保留原列表。"+Model.error(e));
                     });
                 }
@@ -904,9 +1092,13 @@ public final class MainActivity extends LibraryUi {
         Store.Config c=store.config;
         heading("设置","更改运行参数或聊天模型后，内核会暂停。");
         runtimeOptions(c);
-        LinearLayout a=card(16);
-        line(a,"API 接入 · 聊天",19,INK,true,0);
-        line(a,"服务商",15,INK,true,12);
+        modelForm(c,false);
+        otherSettings();
+    }
+    private void modelForm(Store.Config c,boolean quick){
+        LinearLayout a=card(quick?12:16);
+        if(!quick)line(a,"API 接入 · 聊天",19,INK,true,0);
+        line(a,"服务商",15,INK,true,quick?0:12);
         provider=Providers.service(c.url);
         serviceView=button("",false,v -> {
             List<String> names=new ArrayList<>(),notes=new ArrayList<>();
@@ -932,6 +1124,14 @@ public final class MainActivity extends LibraryUi {
         secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         resetModel(c.url);
         changing(url,s -> { if (provider.custom()) resetModel(baseUrl()); });
+        if(quick){
+            append(customView,button("获取接口模型列表",false,v->fetchModels()),8);
+            hint(customView,"只向可信的自定义地址发送密钥。");
+            pair(page,button("上一步",false,v->backStep()),button("保存并继续",true,v->{
+                if(!testing)save(false);else toast("正在获取模型列表");
+            }));
+            return;
+        }
         append(a,button("获取接口模型列表",false,v -> fetchModels()),10);
         hint(a,"模型名只能从列表点选。获取列表会向当前地址的 /models 发送对应密钥，请确认地址可信。实际可用模型取决于账号。");
         pair(a,button("保存并测试",false,v -> { if (!testing) save(true); else toast("测试进行中"); }),
@@ -945,6 +1145,8 @@ public final class MainActivity extends LibraryUi {
                 .setPositiveButton("删除",(d,i) -> { store.forgetKey(base); show(2); }).show();
         });
         forget.setTextColor(RED); append(a,forget,10);
+    }
+    private void otherSettings(){
         LinearLayout d=card(16);
         line(d,"通知助手",19,INK,true,0);
         CheckBox notify=toggle(d,"有新草稿时通知我",DraftAlert.enabled(this));
