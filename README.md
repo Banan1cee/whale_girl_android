@@ -8,7 +8,7 @@
 
 **在手机上独立运行的微信文字回复助手**
 
-[下载 0.7.3 测试版](https://github.com/whalegirl12/whale_girl_android/releases/tag/v0.7.3)　·　[首次设置](docs/TESTING.md)　·　[设备兼容](docs/COMPATIBILITY.md)　·　[常见问题](docs/HELP.md)　·　[Windows 版](https://github.com/whalegirl12/whale_girl)
+[下载 0.7.4 测试版](https://github.com/whalegirl12/whale_girl_android/releases/tag/v0.7.4)　·　[首次设置](docs/TESTING.md)　·　[设备兼容](docs/COMPATIBILITY.md)　·　[常见问题](docs/HELP.md)　·　[Windows 版](https://github.com/whalegirl12/whale_girl)
 
 </div>
 
@@ -18,10 +18,10 @@
 
 | 安装包 | 适合的设备 | 大小 |
 | --- | --- | ---: |
-| **[通用版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.3/WhaleGirl-0.7.3.apk)** | 不确定芯片架构时选这个，包含 ARM 和 x86 的 32 位、64 位库 | 39.5 MB |
-| **[ARM64 版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.3/WhaleGirl-0.7.3-arm64-v8a.apk)** | 支持 `arm64-v8a` 的安卓手机，下载体积更小 | 17.8 MB |
+| **[通用版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.4/WhaleGirl-0.7.4.apk)** | 不确定芯片架构时选这个，包含 ARM 和 x86 的 32 位、64 位库 | 39.5 MB |
+| **[ARM64 版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.4/WhaleGirl-0.7.4-arm64-v8a.apk)** | 支持 `arm64-v8a` 的安卓手机，下载体积更小 | 17.8 MB |
 
-两个包功能、签名和七套人设相同，**任选一个**。无需加入仓库即可下载。只建议在备用设备和知情同意的会话中试用。[鲸鲸官网](https://wgirl.zyyc.cc/downloads/#android) · [文件校验值](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.3/SHA256SUMS.txt) · [版本记录](docs/CHANGELOG.md)
+两个包功能、签名和七套人设相同，**任选一个**。无需加入仓库即可下载。只建议在备用设备和知情同意的会话中试用。[鲸鲸官网](https://wgirl.zyyc.cc/downloads/#android) · [文件校验值](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.7.4/SHA256SUMS.txt) · [版本记录](docs/CHANGELOG.md)
 
 已在 **OPPO Reno Ace · Android 12 · 微信 8.0.81** 上验证过同系列版本的私聊、群聊和来回切换。请保持竖屏，平板横屏暂不支持。原生鸿蒙 5 及以上暂不支持。安装前请查看[设备与系统要求](docs/COMPATIBILITY.md)。
 
@@ -37,6 +37,10 @@
 **同时长按音量＋和音量－约 3 秒**，可开启或关闭 TalkBack。首次使用请先在系统「无障碍 → TalkBack → 快捷方式」绑定音量键。机型不同，菜单和按键操作可能有差异。 [Google 操作说明](https://support.google.com/accessibility/answer/6007100?hl=zh-Hans)
 
 **暂停**　点悬浮窗的「×」或关闭 TalkBack。日常也使用读屏的用户，测试结束后请在状态页取消自动回复授权。
+
+**设备自查**　先在设置中搜索 Google TalkBack。部分 nova 5 Pro 和红魔手机反馈没有预装。Redmi K60 Pro（澎湃 OS 3.05）有成功反馈。平板请锁定竖屏，微信使用单栏，暂不支持横屏或双栏。
+
+**反馈问题**　记下故障时间，关闭 TalkBack，点「诊断 → 导出诊断日志」或从教程进入。预览后保存 TXT，附上操作步骤私发维护者。没有读屏也能导出。请勿在公开 Issue 附完整日志。[日志与隐私](docs/PRIVACY.md#诊断日志)
 
 ## 聊天时会发生什么
 

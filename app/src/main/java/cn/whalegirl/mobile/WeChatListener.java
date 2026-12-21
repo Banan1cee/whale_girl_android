@@ -1,5 +1,7 @@
 package cn.whalegirl.mobile;
 
+import cn.whalegirl.mobile.DiagnosticEvents.Kind;
+
 import android.app.*;
 import android.content.*;
 import android.content.*;
@@ -48,8 +50,9 @@ public final class WeChatListener extends NotificationListenerService {
         if(!recovery.due(granted(app),false,now)){cancelRetry();return;}
         cancelRetry();
         requests++;
+        Diagnostics.record(app,Kind.REBIND);
         try{NotificationListenerService.requestRebind(new ComponentName(app,WeChatListener.class));}
-        catch(RuntimeException e){bindErrors++;}
+        catch(RuntimeException e){bindErrors++;Diagnostics.record(app,Kind.BIND_FAILED);}
         if(recovery.retryAutomatically()){
             retry=()->{
                 retry=null;
@@ -105,12 +108,14 @@ public final class WeChatListener extends NotificationListenerService {
         cancelRetry();recovery.reset();connections++;
         live=this;
         store=Store.get(this);
+        Diagnostics.record(this,Kind.BOUND);
         GroupDesk.notificationReady();
         store.notifyUi();
     }
     private void stopListening() {
         if (live!=this) return;
         boolean authorized=granted(this);
+        Diagnostics.record(this,Kind.LOST);
         tickets.clear();probeUntil=0;live=null;losses++;
         // Notification tickets are invalid after a disconnect. A live verified
         // controls session can still receive new bubbles in the current chat.
@@ -255,7 +260,7 @@ public final class WeChatListener extends NotificationListenerService {
         }
         if (!store.enabled && SystemClock.elapsedRealtime()>=probeUntil) return;
         try { receive(sbn); }
-        catch (RuntimeException e) { discard(sbn.getKey()); store.update("无法解析此微信通知"); }
+        catch (RuntimeException e) { Diagnostics.record(this,Kind.BAD_NOTICE); discard(sbn.getKey()); store.update("无法解析此微信通知"); }
     }
     private void receive(StatusBarNotification sbn) {
         long now=SystemClock.elapsedRealtime();

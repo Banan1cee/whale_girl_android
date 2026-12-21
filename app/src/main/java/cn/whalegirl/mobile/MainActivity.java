@@ -25,6 +25,20 @@ public final class MainActivity extends LibraryUi {
             main.postDelayed(this,1000);
         }
     };
+    private static final int SAVE_LOG=741;
+    private String pendingLog;
+    private android.net.Uri savedLog;
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus&&savedLog!=null)offerShare();
+    }
+    private void offerShare(){
+        if(isFinishing()||isDestroyed()||!hasWindowFocus()||savedLog==null)return;
+        android.net.Uri uri=savedLog;savedLog=null;
+        new AlertDialog.Builder(this).setTitle("已保存 TXT")
+            .setMessage("可以私发文件给维护者。请补充出错时间及操作步骤，无需提供聊天截图。")
+            .setNegativeButton("完成",null).setPositiveButton("分享文件",(d,i)->shareLog(null,uri)).show();
+    }
     private boolean testing;
     private EditText url,secret;
     private TextView serviceView,modelView,hostView;
@@ -37,6 +51,8 @@ public final class MainActivity extends LibraryUi {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         store=Store.get(this);
+        Diagnostics.prune(this);
+        if(state!=null)pendingLog=state.getString("pendingLog");
         shell();
         show(state==null?(DraftAlert.ACTION.equals(getIntent().getAction()) ? 1 : 0):state.getInt("tab",0));
         if(state==null&&REVIEW_PRIVATE.equals(getIntent().getAction()))main.post(this::reviewPrivate);
@@ -63,6 +79,7 @@ public final class MainActivity extends LibraryUi {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("tab",tab);
+        if(pendingLog!=null)state.putString("pendingLog",pendingLog);
     }
     @Override protected void onResume() {
         super.onResume();
@@ -105,7 +122,12 @@ public final class MainActivity extends LibraryUi {
         steps.setPadding(dp(20),dp(12),dp(20),dp(12));
         steps.setBackgroundColor(WHITE);
         body.addView(steps,-1,-2);
-        line(steps,"1　设置模型",16,INK,true,0);
+        line(steps,"先检查设备",16,INK,true,0);
+        notice(steps,"平板请锁定竖屏，微信用单栏。横屏、双栏暂不支持。",false,7);
+        hint(steps,"先在系统设置搜索 TalkBack。部分 nova 5 Pro、红魔机型反馈没有预装。找不到时，先确认系统是否支持安装或启用 TalkBack。");
+        hint(steps,"本机读屏 · "+(GroupDesk.on(this)?"TalkBack 已开启":GroupDesk.readerStatus(this)));
+        hint(steps,"有用户在 Redmi K60 Pro（澎湃 OS 3.05）上运行成功，其他机型以实测为准。");
+        line(steps,"1　设置模型",16,INK,true,12);
         hint(steps,"在「设置」选服务商和模型，填入自己的 API Key，点「保存聊天模型」。");
         line(steps,"2　选一个测试会话",16,INK,true,12);
         hint(steps,"在「会话」添加好友或群，名称与微信一致。在「状态 → 监听范围」勾选。群聊默认仅回复 @。");
@@ -117,7 +139,9 @@ public final class MainActivity extends LibraryUi {
         hint(steps,Build.VERSION.SDK_INT>=31
                 ?"保持竖屏亮屏解锁。在状态页启动，看到「等待微信通知」后，请对方发一条新文字。点悬浮窗 × 可暂停。"
                 :"此系统缺少通知直达功能。请保持竖屏亮屏解锁，在已选聊天内测试。点悬浮窗 × 可暂停。");
+        hint(steps,"遇到问题先记下时间，关闭 TalkBack，再到「诊断」导出日志。没有 TalkBack 也能导出。");
         new AlertDialog.Builder(this).setTitle("鲸鲸使用教程").setView(body)
+                .setNeutralButton("导出诊断日志",(d,i)->previewLog())
                 .setPositiveButton("知道了",null).show();
     }
     private void render(boolean keep) {
@@ -460,8 +484,76 @@ public final class MainActivity extends LibraryUi {
         pair(host,button("运行设置",false,v->show(2)),button("诊断详情",false,v->show(6)));
         footer();
     }
+    private void previewLog(){
+        if(pendingLog!=null){toast("请先完成当前保存");return;}
+        final String report;
+        try{report=Diagnostics.report(this);}
+        catch(RuntimeException unavailable){toast("暂时无法读取日志，请重新打开鲸鲸后再试");return;}
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout column=stack(false);
+        column.setBackgroundColor(WHITE);
+        column.setPadding(dp(20),dp(8),dp(20),dp(12));
+        scroll.addView(column,-1,-2);
+        notice(column,"含机型、版本、服务状态和时间。无聊天正文、群名、联系人、密钥或截图。不会自动上传。",false,6);
+        hint(column,"请先预览。保存后可把 TXT 私发给维护者，附上故障时间和操作步骤。");
+        line(column,report,14,INK,false,10);
+        new AlertDialog.Builder(this).setTitle("预览诊断日志").setView(scroll)
+            .setPositiveButton("保存 TXT",(d,i)->saveLog(report))
+            .setNeutralButton("分享文本",(d,i)->shareLog(report,null))
+            .setNegativeButton("取消",null).show();
+    }
+    private void saveLog(String report){
+        String name="Jingjing-"+new SimpleDateFormat("yyyyMMdd-HHmmss",Locale.ROOT).format(new Date())+".txt";
+        Intent pick=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("text/plain").putExtra(Intent.EXTRA_TITLE,name);
+        pendingLog=report;
+        try{startActivityForResult(pick,SAVE_LOG);}
+        catch(RuntimeException e){pendingLog=null;toast("无法打开文件选择器，可改用分享文本");}
+    }
+    @Override protected void onActivityResult(int code,int result,Intent data){
+        super.onActivityResult(code,result,data);
+        if(code!=SAVE_LOG)return;
+        final String report=pendingLog;pendingLog=null;
+        if(result!=RESULT_OK)return;
+        final android.net.Uri uri=data==null?null:data.getData();
+        if(report==null||uri==null||!"content".equals(uri.getScheme())){
+            toast("保存位置不可用，请重新导出");return;
+        }
+        new Thread(()->{
+            try(java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                if(out==null)throw new java.io.IOException();
+                out.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }catch(Exception e){
+                main.post(()->toast("保存失败，请换到本机下载目录或分享文本"));return;
+            }
+            main.post(()->{
+                if(isFinishing()||isDestroyed()){toast("诊断日志已保存");return;}
+                savedLog=uri;offerShare();
+            });
+        },"save-diagnostics").start();
+    }
+    private void shareLog(String text,android.net.Uri file){
+        Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain");
+        if(file==null)send.putExtra(Intent.EXTRA_TEXT,text);
+        else{
+            send.putExtra(Intent.EXTRA_STREAM,file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newRawUri("鲸鲸诊断日志",file));
+        }
+        try{startActivity(Intent.createChooser(send,"分享鲸鲸诊断日志"));}
+        catch(RuntimeException e){toast("无法分享，请使用文件管理器发送已保存的 TXT");}
+    }
     private void diagnostics(){
         heading("运行诊断","查看本机的运行结果和连接状态。");
+        LinearLayout logs=card(12);
+        line(logs,"反馈问题",18,INK,true,0);
+        hint(logs,"复现后记下时间，关闭 TalkBack 再导出。日志保留最近 24 小时内的 100 条事件。无需连接电脑。");
+        pair(logs,button("导出诊断日志",true,v->previewLog()),button("清空日志",false,v->{
+            new AlertDialog.Builder(this).setTitle("清空本机诊断日志？")
+                .setMessage("只清除运行事件。已保存的文件、聊天记忆和设置都会保留。")
+                .setNegativeButton("取消",null).setPositiveButton("清空",(d,i)->{
+                    Diagnostics.clear(this);toast("诊断日志已清空");
+                }).show();
+        }));
         LinearLayout status=card(16);line(status,"最近一次运行",19,INK,true,0);
         String last=GroupDesk.result();
         hint(status,last.isEmpty()?store.status:last);

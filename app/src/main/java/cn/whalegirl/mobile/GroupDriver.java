@@ -35,7 +35,16 @@ final class GroupDriver {
     private boolean undoing,abortForNew;
     private List<String> beforeUndo;
     int retractAttempts,retracted,retractSkipped;
-    boolean triedReveal;
+    boolean triedReveal,focusGap;
+    // Losing the active window is not a license to click on return. A fresh
+    // pair of observations must verify this exact session's unchanged editor.
+    void windowMissing(){
+        stable="";
+        if(phase==Phase.FILLED){focusGap=true;waitLayout("chat");}
+    }
+    int windowGrace(){
+        return phase==Phase.FILLED||phase==Phase.VERIFY?3600:1100;
+    }
     String flow="none";
     String lastBlock="none";
     long obscured=-1,positionSince=-1;
@@ -171,7 +180,7 @@ final class GroupDriver {
         ownText="";ownId="";ownNode=0;ownSeen=-1;
     }
     void phase(Phase next,long time){
-        releaseDraft();undoing=false;abortForNew=false;beforeUndo=null;
+        releaseDraft();focusGap=false;undoing=false;abortForNew=false;beforeUndo=null;
         phase=next;since=time;stable="";window=-1;obscured=-1;waitingPosition=false;positionSince=-1;
         layoutWait=false;awaitingClear=false;waitingKeyboard=false;
     }
@@ -426,6 +435,10 @@ final class GroupDriver {
         GroupQueue.Lane l=selected;
         if(f.window!=window){stop("填字后窗口已改变，请检查输入框");return;}
         if(!f.hasInput()&&now-since<1500&&ownSeen<0){waitLayout("input");return;}
+        if(focusGap&&!ourEditor(f)){
+            if(!f.hasInput()&&ownSeen<0&&now-since<1500)return;
+            waitForClear(now,false);return;
+        }
         if(ourEditor(f)){
             if(ownSeen<0)ownSeen=now;
         }else releaseDraft();
@@ -440,10 +453,10 @@ final class GroupDriver {
         List<String> current=snapshot(f);
         if(tail==null){
             waitLayout("tail");
-            if(now-since>=2700&&ownSeen>=0&&now-ownSeen>=160){cancelUnsent(f,now);return;}
+            if(now-since>=(ownText.length()>120?4000:2700)&&ownSeen>=0&&now-ownSeen>=160){cancelUnsent(f,now);return;}
             // Ask Android once to show the specific clipped text view. Do not
             // press, scroll by a guessed distance, or act on that same frame.
-            if(!triedReveal&&resized(f)&&now-since>=650&&f.buttons==1&&f.send!=null){
+            if(!triedReveal&&resized(f)&&now-since>=650&&f.buttons==1&&f.send!=null&&ourEditor(f)){
                 AccessibilityNodeInfo target=f.revealTarget(l.tail);
                 if(target!=null){
                     triedReveal=true;

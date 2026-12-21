@@ -735,6 +735,44 @@ public final class GroupChecks {
             }else ok(h.clicks==0&&h.fills==1,"never send on conflict "+variation);
         }
     }
+    static void paragraphs(){
+        String paragraph=String.join("，",Collections.nCopies(29,"这是一个排版回归测试"));
+        Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
+        h.stable(s.r);
+        AccessibilityNodeInfo row=s.list.add(node("FrameLayout","",0,548,1080,2078));
+        row.add(node("ImageView","",15,548,136,669));
+        row.add(node("TextView",paragraph,180,548,907,2078));
+        h.stable(s.r);h.now+=940;
+        ok(h.page(s.r).last().left&&h.q.issue(h.now).get(0).prompt.equals(paragraph),"tall and wide message with left avatar");
+        row.children.get(0).visible=false;
+        ok(h.page(s.r).last()==null,"never guess centred paragraph direction without avatar");
+        for(int variation=0;variation<5;variation++){
+            h=new Robot(Arrays.asList(friend,A));s=single();
+            h.stable(s.r);s.left("新的来信");h.stable(s.r);h.now+=910;
+            GroupQueue.Call job=h.q.issue(h.now).get(0);h.q.finish(job,paragraph,h.now);h.show(s.r);
+            ok(h.fills==1&&h.d.windowGrace()>1600,"short focus gap during fill");
+            h.d.windowMissing();h.now+=1600;
+            s.editor.bounds.top=1600;s.list.bounds.bottom=1580;
+            AccessibilityNodeInfo tail=s.list.children.get(1).children.get(1);
+            tail.bounds.set(177,1540,567,1900);
+            if(variation==1)s.editor.name+="字";
+            if(variation==2)s.editor.viewId="other";
+            if(variation==3)s.title.name=A.name+" (2)";
+            if(variation==4)tail.name="另一条";
+            h.stable(s.r);
+            ok(h.requests==(variation==0?1:0)&&h.clicks==0,"reveal only same editor and original clipped row, centre behind draft");
+            tail.bounds.set(177,1350,567,1470);
+            h.show(s.r);ok(h.clicks==0,"settle again after gap");
+            h.stable(s.r);
+            ok(h.clicks==(variation==0?1:0)&&h.fills==1,"one submit only for unchanged focused-window return");
+            if(variation==0){
+                s.editor.bounds.top=2120;s.list.bounds.bottom=2080;
+                s.echo(paragraph);h.stable(s.r);s.left("下一条");h.stable(s.r);
+                ok(h.q.issue(h.now+950).get(0).prompt.equals("下一条")&&h.d.verified==1,"listen after long reply");
+            }else if(variation==4)ok(h.erased==1,"changed incoming row cancels our unmodified draft");
+            else ok(h.erased==0,"uncertain drafts remain untouched");
+        }
+    }
     static void keyboard(){
         Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
         h.stable(s.r);
@@ -852,6 +890,6 @@ public final class GroupChecks {
         ok(!t.tick(3000,true)&&!t.owns(),"timeout before activation");
     }
     public static void main(String[] args){
-        three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
+        three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();paragraphs();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
     }
 }

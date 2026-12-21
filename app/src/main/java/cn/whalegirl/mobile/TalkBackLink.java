@@ -1,5 +1,7 @@
 package cn.whalegirl.mobile;
 
+import cn.whalegirl.mobile.DiagnosticEvents.Kind;
+
 import android.content.*;
 import android.os.*;
 import android.view.accessibility.AccessibilityManager;
@@ -83,6 +85,7 @@ final class TalkBackLink implements AccessibilityManager.TouchExplorationStateCh
     @Override public void onTouchExplorationStateChanged(boolean touch){
         if(live!=this||!enabled(host))return;
         if(!touch && !TouchTrial.active()){
+            if(lastOn)Diagnostics.record(host,Kind.TB_OFF);
             edges.reset();lastOn=false;off();
         }
         schedule(touch?80:120);
@@ -91,6 +94,7 @@ final class TalkBackLink implements AccessibilityManager.TouchExplorationStateCh
         if(live!=this||!enabled(host))return;
         boolean on=GroupDesk.on(host);
         boolean changed=lastOn!=on;lastOn=on;
+        if(changed)Diagnostics.record(host,on?Kind.TB_ON:Kind.TB_OFF);
         if(!on){
             if(!TouchTrial.active()&&(edges.update(true,false,false,false,0)==FollowState.Action.STOP
                     ||GroupDesk.active()||state.enabled||ChatSender.reading()))off();

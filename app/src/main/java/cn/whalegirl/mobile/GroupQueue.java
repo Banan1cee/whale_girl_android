@@ -1,5 +1,7 @@
 package cn.whalegirl.mobile;
 
+import cn.whalegirl.mobile.DiagnosticEvents.Kind;
+
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -73,18 +75,25 @@ final class GroupQueue {
     }
     // A notification only queues a switch. The text that goes to the model must
     // still come from visible, left-hand bubbles in the verified destination.
+    Kind noticeResult=Kind.STALE;
+    private boolean reject(Kind why){noticeResult=why;return false;}
     boolean signal(Lane source,String name,boolean group,String body,long posted,long now){
-        if(closed||Policy.generic(name))return false;
+        if(closed||Policy.generic(name))return reject(Kind.HIDDEN);
         Lane target=null;
         for(Lane l:groups.values())if(ChatMatch.header(l.rule.name,name,l.rule.group)){
-            if(target!=null)return false;
+            if(target!=null)return reject(Kind.DUPLICATE);
             target=l;
         }
-        if(target==null||source==target||posted<=target.lastNotice||group&&!target.rule.group)return false;
+        if(target==null)return reject(Kind.UNKNOWN);
+        if(source==target)return reject(Kind.CURRENT);
+        if(posted<=target.lastNotice)return reject(Kind.STALE);
+        if(group&&!target.rule.group)return reject(Kind.TYPE);
         String clean=Policy.content(body);
-        if(clean.isEmpty()||!target.rule.reason(group,clean).isEmpty()||
-                !target.lastOut.isEmpty()&&target.lastOut.equals(clean)&&now-target.lastSent<180000)return false;
-        if(target.dirty&&target.hint.equals(clean))return false;
+        if(clean.isEmpty())return reject(Kind.FILTER);
+        if(!target.rule.reason(group,clean).isEmpty())return reject(Kind.RULE);
+        if(!target.lastOut.isEmpty()&&target.lastOut.equals(clean)&&now-target.lastSent<180000)return reject(Kind.SELF);
+        if(target.dirty&&target.hint.equals(clean))return reject(Kind.STALE);
+        noticeResult=Kind.NOTICE;
         target.lastNotice=posted;
         if(!target.dirty){target.order=++sequence;target.delta=0;target.hintAt=now;}
         target.hint=clean;target.dirty=true;target.notified=true;
@@ -146,6 +155,7 @@ final class GroupQueue {
         String speaker=l.pending()?l.speaker:null;
         for(int i=from;i<msgs.size();i++){
             Bubble b=msgs.get(i);
+            if(b!=null&&b.left&&b.text.length()>1800){l.miss("消息过长");return true;}
             if(b==null||!b.left||Policy.content(b.text).isEmpty()||
                     (!b.who.isEmpty()&&Policy.content(b.who).isEmpty())){l.miss("跳过非普通文字");return true;}
             if(!l.lastOut.isEmpty()&&l.lastOut.equals(b.text)&&now-l.lastSent<180000)continue;

@@ -1,5 +1,7 @@
 package cn.whalegirl.mobile;
 
+import cn.whalegirl.mobile.DiagnosticEvents.Kind;
+
 import android.accessibilityservice.*;
 import android.content.*;
 import android.os.*;
@@ -78,6 +80,7 @@ final class GroupDesk implements GroupDriver.Port {
     }
     static void connect(ChatSender h){
         if(service!=null)detach(service);
+        Diagnostics.record(h,Kind.CONNECT);
         service=h;panel=new FloatPanel(h);
         TalkBackLink.attach(h);
         WeChatListener.reconnect(h,false);
@@ -85,6 +88,7 @@ final class GroupDesk implements GroupDriver.Port {
     }
     static void detach(ChatSender h){
         if(service!=h)return;
+        Diagnostics.record(h,Kind.DISCONNECT);
         TalkBackLink.detach();
         stop("无障碍服务断开");
         if(panel!=null)panel.hide();panel=null;service=null;
@@ -143,6 +147,7 @@ final class GroupDesk implements GroupDriver.Port {
         g.ui.removeCallbacksAndMessages(null);
         if(g.workers!=null)g.workers.shutdownNow();
         summary="active=false "+g.metrics();report=reason+"\n"+g.details();
+        g.endTrace(reason);
         g.links.clear();g.queue.close();redraw();g.store.update(reason);
     }
     static void notificationLost(){
@@ -173,7 +178,9 @@ final class GroupDesk implements GroupDriver.Port {
         if(g==null||!g.mayAct()||posted<g.startedWall)return;
         long age=System.currentTimeMillis()-posted;
         if(age<0||age>15000)return;
-        if(g.driver.signal(title,group,body,posted,SystemClock.elapsedRealtime())){
+        boolean accepted=g.driver.signal(title,group,body,posted,SystemClock.elapsedRealtime());
+        Diagnostics.record(g.host,g.queue.noticeResult);
+        if(accepted){
             for(GroupQueue.Lane l:g.queue.groups.values())
                 if(l.notified&&l.lastNotice==posted&&ChatMatch.header(l.rule.name,title,l.rule.group))g.links.put(l,link);
             g.later(30);
@@ -195,6 +202,7 @@ final class GroupDesk implements GroupDriver.Port {
         WeChatListener.invalidateAll();
         GroupDesk g=new GroupDesk(service,selected,read);
         running=g;report="";TalkBackLink.sessionStarted();
+        Diagnostics.record(service,read?Kind.READ:Kind.START,selected.size());
         if(!read){
             g.hadNotificationAccess=WeChatListener.granted(service);
             WeChatListener.reconnect(service,false);
@@ -234,6 +242,7 @@ final class GroupDesk implements GroupDriver.Port {
                 launched=true;started=now;startedWall=System.currentTimeMillis();
                 boolean inWechat=host.groupWindow()!=null;
                 standby=BridgeLink.waitAtHome(readOnly,inWechat,store.ui!=null,Build.VERSION.SDK_INT);
+                Diagnostics.record(host,standby?Kind.STANDBY:Kind.ENTER);
                 if(standby)hint=standbyText();
                 redraw();store.notifyUi();
                 if(!inWechat&&!standby)host.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -271,11 +280,13 @@ final class GroupDesk implements GroupDriver.Port {
             }
             if(root==null){
                 if(!readOnly&&(firstWindow||now-started>7000)){
-                    if(invalidSince==0)invalidSince=now;
-                    else if(now-invalidSince>1100){stop("已离开微信，本轮已暂停");return;}
+                    if(invalidSince==0){
+                        invalidSince=now;driver.windowMissing();Diagnostics.record(host,Kind.FOCUS_LOST);
+                    }else if(now-invalidSince>driver.windowGrace()){stop("已离开微信，本轮已暂停");return;}
                 }
                 later(400);return;
             }
+            if(invalidSince>0)Diagnostics.record(host,Kind.FOCUS_BACK,(int)Math.min(999999,now-invalidSince));
             firstWindow=true;invalidSince=0;
             GroupPage f=new GroupPage(root,queue.groups.keySet(),host.groupTitle(root));
             observe(f);
@@ -306,6 +317,7 @@ final class GroupDesk implements GroupDriver.Port {
                 if(driver.phase==GroupDriver.Phase.VERIFY)hint="核对回显";
                 if(!driver.waiting().isEmpty())hint=driver.waiting();
             }
+            trace(f);
             if(driver.canRearm()&&f.editors==1&&f.titles==0)hint="未核实·回面板";
             if(!hint.equals(prev)){
                 redraw();
@@ -317,6 +329,8 @@ final class GroupDesk implements GroupDriver.Port {
     }
     private void request(GroupQueue.Call call){
         initiated++;
+        final long requestedAt=SystemClock.elapsedRealtime();
+        Diagnostics.record(host,Kind.REQUEST);
         final Store.Config config=store.config;
         final Store.History history=store.history(call.rule,call.speaker);
         workers.execute(() -> {
@@ -335,7 +349,15 @@ final class GroupDesk implements GroupDriver.Port {
                     errorKind=problem.contains("HTTP")?"http":problem.contains("超时")?"timeout":
                         problem.contains("网络")?"network":problem.contains("格式")?"format":problem.contains("密钥")?"key":"output";
                 }
-                if(current&&!lane.answer.isEmpty())generated++;
+                if(!current)Diagnostics.record(host,Kind.OBSOLETE);
+                else if(!lane.answer.isEmpty()){
+                    generated++;
+                    Diagnostics.record(host,Kind.ANSWER,(int)Math.min(999999,SystemClock.elapsedRealtime()-requestedAt),
+                            DiagnosticEvents.lengthBand(lane.answer.length()));
+                }else if(problem.matches("^模型返回 HTTP [1-5][0-9]{2}.*")){
+                    int offset="模型返回 HTTP ".length();
+                    Diagnostics.record(host,Kind.HTTP,Integer.parseInt(problem.substring(offset,offset+3)));
+                }else Diagnostics.record(host,problem.isEmpty()?Kind.OUTPUT:failure());
                 later(50);
             });
         });
@@ -347,7 +369,8 @@ final class GroupDesk implements GroupDriver.Port {
         WeChatListener.ChatLink link=links.remove(lane);
         if(link==null||!mayAct())return false;
         lastLink=link.visit(lane);
-        if("opened".equals(lastLink))return true;
+        if("opened".equals(lastLink)){Diagnostics.record(host,Kind.DIRECT);return true;}
+        Diagnostics.record(host,Kind.LINK_FAILED);
         linkFailures++;return false;
     }
     @Override public boolean click(AccessibilityNodeInfo n){
@@ -391,11 +414,11 @@ final class GroupDesk implements GroupDriver.Port {
                 ||!Policy.WECHAT.equals(String.valueOf(editor.getPackageName()))||!editor.isShowingHintText()&&editor.getText()!=null&&editor.getText().length()>0)return false;
         Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,text);
         boolean wrote=editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b);
-        if(wrote)filled++;
+        if(wrote){filled++;Diagnostics.record(host,Kind.FILL,DiagnosticEvents.lengthBand(text.length()));}
         return wrote;
     }
     @Override public void submitted(GroupQueue.Lane l){
-        submitted++;
+        submitted++;Diagnostics.record(host,Kind.CLICK);
         Store.Entry e=new Store.Entry(l.rule.name,String.join("\n",l.lines),l.answer,l.rule.group,"微信桥接 · 已点击发送，送达未知");
         e.token=store.config.historyKey(l.rule);e.roleName=store.roles.get(l.rule.role).title;e.submitted=true;
         e.waitForEcho=true;pendingEcho=e;pendingSpeaker=l.speaker;
@@ -405,9 +428,96 @@ final class GroupDesk implements GroupDriver.Port {
         Store.Entry e=pendingEcho;pendingEcho=null;
         if(e==null||!valid()||!l.lastOut.equals(e.output)||!l.rule.name.equals(e.chat)
                 ||!store.config.historyKey(l.rule).equals(e.token))return;
+        Diagnostics.record(host,Kind.ECHO);
         e.note="微信桥接 · 已见本机回显";
         store.remember(e,pendingSpeaker);pendingSpeaker="";
         store.changed(e);
+    }
+    private Kind previousStage;
+    private int lastW,lastH,lastFocus=-1,rollbacks,cleared,unknownEcho;
+    private Kind failure(){
+        switch(errorKind){
+            case "timeout":return Kind.TIMEOUT;
+            case "network":return Kind.NETWORK;
+            case "format":return Kind.FORMAT;
+            case "key":return Kind.KEY;
+            default:return Kind.OUTPUT;
+        }
+    }
+    private Kind stage(GroupPage f){
+        if(driver.phase==GroupDriver.Phase.STOP)return Kind.STOP;
+        if(f.incomplete||f.visible==0)return Kind.UNAVAILABLE;
+        if(driver.awaitingClear)return Kind.DRAFT;
+        if(driver.waitingKeyboard)return Kind.KEYBOARD;
+        if(driver.obscured>=0)return Kind.HOLD;
+        if(driver.waitingPosition)return Kind.NO_ANCHOR;
+        if(driver.phase==GroupDriver.Phase.BACK)return Kind.BACK;
+        if(driver.phase==GroupDriver.Phase.OPEN)return Kind.OPEN;
+        if(f.list())return Kind.LIST;
+        if(f.editors!=1)return Kind.NO_EDITOR;
+        if(f.titles!=1||f.conflicting)return Kind.NO_TITLE;
+        if(driver.phase==GroupDriver.Phase.FILLED){
+            if(!driver.layoutWait)return Kind.CHECK;
+            if("tail".equals(driver.flow))return Kind.CLIPPED;
+            if("send".equals(driver.flow))return Kind.BUTTON;
+            if("rows".equals(driver.flow))return Kind.WAIT_ROWS;
+            return Kind.LAYOUT;
+        }
+        if(driver.phase==GroupDriver.Phase.VERIFY)return Kind.CLICK;
+        GroupQueue.Lane lane=queue.groups.get(f.group);
+        if(lane==null||!f.chat(lane.rule))return Kind.UNVERIFIED;
+        switch(lane.state){
+            case "消息过长":return Kind.TOO_LONG;
+            case "连发超出范围":return Kind.BURST;
+            case "跳过非普通文字":return Kind.INPUT_SKIP;
+            case "未命中规则":return Kind.RULE;
+            case "稍后处理":return Kind.THROTTLE;
+            case "无法核对新来信":return Kind.MISSED;
+        }
+        return f.last()==null?Kind.EMPTY:Kind.READY;
+    }
+    // Log transitions, never the per-frame text or the free-form status label.
+    private void trace(GroupPage f){
+        int focus=0;
+        try{if(f.editor!=null&&f.editor.isFocused())focus=1;}catch(RuntimeException ignored){}
+        Kind next=stage(f);
+        if(f.width!=lastW||f.height!=lastH){
+            lastW=f.width;lastH=f.height;
+            Diagnostics.record(host,lastW<lastH?Kind.PORTRAIT:Kind.LANDSCAPE,lastW,lastH);
+        }
+        if(rollbacks!=driver.retractAttempts){rollbacks=driver.retractAttempts;Diagnostics.record(host,Kind.ROLLBACK);}
+        if(cleared!=driver.retracted){cleared=driver.retracted;Diagnostics.record(host,Kind.CLEARED);}
+        if(unknownEcho!=driver.unconfirmed){unknownEcho=driver.unconfirmed;Diagnostics.record(host,Kind.UNKNOWN_ECHO);}
+        if(next==previousStage&&focus==lastFocus)return;
+        if(next!=previousStage&&next!=Kind.CLICK&&next!=Kind.STOP)Diagnostics.record(host,next);
+        if(next==Kind.NO_ANCHOR&&previousStage!=next)
+            Diagnostics.record(host,Kind.POSITION,driver.lastOld,driver.lastCurrent,driver.lastShared);
+        previousStage=next;lastFocus=focus;
+        int recognized=0;
+        for(GroupQueue.Bubble b:f.bubbles)if(b!=null)recognized++;
+        Diagnostics.record(host,Kind.FRAME,f.lists,f.titles,recognized,f.editors,f.field.height(),focus,f.buttons);
+    }
+    private Kind stopped(String reason){
+        if(driver.fault.startsWith("timeout"))return Kind.STOP_TIME;
+        switch(driver.fault){
+            case "draft":case "edit":return Kind.STOP_DRAFT;
+            case "fill":return Kind.STOP_FILL;
+            case "button":return Kind.STOP_CLICK;
+            case "afterFill":case "window":case "back":case "duplicate":return Kind.STOP_CHAT;
+        }
+        if(reason.contains("锁定")||reason.contains("设置变化"))return Kind.LOCK;
+        if(reason.contains("免打扰"))return Kind.QUIET;
+        if(reason.contains("无障碍")||reason.contains("通知使用权"))return Kind.NO_ACCESS;
+        if(reason.contains("读屏")||reason.contains("联动"))return Kind.READER_STOP;
+        if(reason.contains("离开"))return Kind.LEFT;
+        if(reason.contains("界面暂不可用"))return Kind.EXCEPTION;
+        return reason.contains("暂停")?Kind.PAUSE:Kind.STOP;
+    }
+    private void endTrace(String reason){
+        Diagnostics.record(host,stopped(reason));
+        Diagnostics.record(host,Kind.TOTAL,driver.notices,driver.acceptedNotices,initiated,generated,filled,submitted,driver.verified,apiErrors);
+        Diagnostics.record(host,Kind.NAV,driver.navMisses,driver.anchorLost,driver.resizeWaits,driver.resizeRestores,
+                driver.cancelledDrafts,driver.retracted);
     }
     private void observe(GroupPage f){
         scans++;visible=Math.max(visible,f.visible);peakRows=Math.max(peakRows,f.lists);

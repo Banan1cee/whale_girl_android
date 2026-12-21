@@ -369,13 +369,27 @@ final class GroupPage {
         for(Part p:row.parts){
             Rect r=p.bounds;
             geometry(p);
-            if((p.caption.isEmpty()&&(!p.text||p.desc.isEmpty()))||r.centerY()<screen.top+height*.07||r.centerY()>=field.top||r.height()>height*.6)continue;
+            if((p.caption.isEmpty()&&(!p.text||p.desc.isEmpty()))||r.centerY()<screen.top+height*.07)continue;
+            // The centre of a multi-line row can move behind the expanding
+            // editor. Keep it only as a possible SHOW_ON_SCREEN target below.
+            if(r.top>=field.top){
+                // A visible nickname above an occluded message is not a body.
+                if(p.text)return null;
+                continue;
+            }
+            if(r.height()>height*.6&&(!p.text||r.top<listArea.top||r.bottom>screen.bottom))continue;
             int x=r.left-screen.left,x2=r.right-screen.left;
             boolean in=ChatMatch.incoming(width,x,x2),out=ChatMatch.incoming(width,width-x2,width-x);
             if(rightAvatar){
                 if(!p.text||x2<width*.73||x2>width*.91)continue;
                 in=false;out=true;
-            }else if(leftAvatar&&out)continue;
+            }else if(leftAvatar){
+                // A nearly full-width paragraph is not directional by centre.
+                // Resolve it only beside an unambiguous left-hand avatar.
+                if(!in&&!out&&p.text&&x>=width*.09&&x<width*.27&&x2<=width*.91&&r.width()>=width*.55){
+                    in=true;out=false;
+                }else if(out)continue;
+            }
             if(in==out||r.width()<2||p.node.getChildCount()>0&&!p.text)continue;
             String kind=String.valueOf(p.node.getClassName());
             if(!p.text && !kind.equals("android.view.View")&&!kind.equals("View"))continue;
@@ -388,7 +402,7 @@ final class GroupPage {
         if(body==null)return null;
         String sender=groupProof&&left&&who!=null&&who.caption.length()<=48&&who.bounds.bottom<=body.bounds.top+height*.01?who.caption:"";
         GroupQueue.Bubble value=new GroupQueue.Bubble(body.label(),sender,left);
-        if(body.bounds.bottom>field.top+height*.01){
+        if(body.bounds.centerY()>=field.top||body.bounds.bottom>field.top+height*.01){
             if(left&&body.bounds.top<field.top&&body.bounds.top>=listArea.top){
                 clipped=body.node;clippedSignature=value.signature();
             }

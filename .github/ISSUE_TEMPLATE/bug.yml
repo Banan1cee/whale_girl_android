@@ -4,7 +4,7 @@ title: "[反馈] "
 body:
   - type: markdown
     attributes:
-      value: 请勿提交密钥、手机号、真实聊天内容、联系人、日志或截图。
+      value: 这里是公开页面。请勿提交密钥、手机号、真实聊天内容、联系人、日志或截图。如需日志，请在「诊断 → 导出诊断日志」预览后私发信任的维护者。
   - type: input
     id: device
     attributes:
@@ -21,6 +21,8 @@ body:
         - 授权与悬浮窗
         - 通知打开与跨会话切换
         - 模型或记忆
+        - 读屏与横竖屏
+        - 长文与焦点变化
         - 输入框与发送
         - 其他
     validations:

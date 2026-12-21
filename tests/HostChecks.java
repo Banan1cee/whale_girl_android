@@ -245,9 +245,9 @@ public class HostChecks {
         check(Release.select("[]")==null,"no releases yet");
         check("https://wgirl.zyyc.cc/".equals(Release.SITE),"official website");
         check("whalegirl12/whale_girl_android".equals(Release.REPO),"independent Android repository");
-        String name="WhaleGirl-0.7.3.apk";
+        String name="WhaleGirl-0.7.4.apk";
         v.put("assets",new JSONArray().put(new JSONObject().put("name",name).put("browser_download_url",Release.PAGE+"/download/android-test/"+name)));
-        check("0.7.3".equals(Release.select(new JSONArray().put(v).toString()).version),"recognize universal artifact");
+        check("0.7.4".equals(Release.select(new JSONArray().put(v).toString()).version),"recognize universal artifact");
     }
     static void personas() throws Exception {
         String[] fields={"星星","星星","18","作家","理性","银发","海边","短句","用口语"};
@@ -266,7 +266,23 @@ public class HostChecks {
         check(Persona.inQuietHours(1380,420,1410)&&Persona.inQuietHours(1380,420,80)&&!Persona.inQuietHours(1380,420,420),"overnight quiet");
         check(Persona.inQuietHours(500,600,500)&&!Persona.inQuietHours(500,600,499)&&!Persona.inQuietHours(500,600,600),"day quiet");
     }
+    static void diagnostics(){
+        long t=2*DiagnosticEvents.MAX_AGE;
+        DiagnosticEvents d=new DiagnosticEvents((t-1)+" START 2\n"+(t+1)+" STANDBY\n"+(t-86400001)+" TB_ON\n"+
+                t+" FILL 1 PRIVATE_NAME\n"+t+" UNKNOWN_TYPE 77\n"+t+" NO_TITLE -10\n"+t+" LIST 1234567\n",t);
+        check(d.encode().equals((t-1)+" START 2"),"log rejects strings, unknown codes, invalid metrics and dates");
+        check(!d.display().contains("PRIVATE_NAME")&&d.display().contains("开始自动回复"),"preview contains only allowed fields");
+        d.add(t,DiagnosticEvents.Kind.FRAME,1,2,3,4,5,6,7,8,9);
+        check(!d.encode().contains("FRAME"),"bound event arity");
+        for(int i=0;i<180;i++)d.add(t+i,DiagnosticEvents.Kind.HTTP,i);
+        check(d.encode().split("\n").length==100&&d.encode().startsWith((t+80)+" HTTP 80\n"),"keep newest 100 events only");
+        check(new DiagnosticEvents(d.encode(),t+180).encode().equals(d.encode()),"survives relaunch");
+        check(new DiagnosticEvents(d.encode(),t+180+DiagnosticEvents.MAX_AGE).encode().isEmpty(),"expire even with no new traffic");
+        check(DiagnosticEvents.lengthBand(40)==1&&DiagnosticEvents.lengthBand(41)==2&&
+                DiagnosticEvents.lengthBand(121)==3&&DiagnosticEvents.lengthBand(251)==4,"coarse length only");
+    }
     public static void main(String[] args) throws Exception {
+        diagnostics();
         rules(); chat(); cards(); releases(); personas(); turnTests(); model(); System.out.println("PASS: "+count+" checks");
     }
 }
