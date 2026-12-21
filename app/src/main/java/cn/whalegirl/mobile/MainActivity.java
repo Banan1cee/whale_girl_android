@@ -945,19 +945,23 @@ public final class MainActivity extends LibraryUi {
         if(updating)return;
         updating=true;action.setText("正在检查…");action.setEnabled(false);
         new Thread(()->{
-            Release result=null;boolean success=false;
-            try{result=Release.latest();success=true;}catch(Exception ignored){}
-            final Release release=result;final boolean ok=success;
+            Release result=null;String failure=null;
+            try{result=Release.latest();}
+            catch(Release.RateLimit busy){failure="GitHub 当前限制了检查次数。请稍后重试，或点「发布页」直接查看。";}
+            catch(java.io.IOException unavailable){failure="暂时连不上 GitHub 更新接口。请检查网络，或点「发布页」直接查看。";}
+            catch(Exception invalid){failure="无法读取 GitHub 版本信息，请点「发布页」核对安装包。";}
+            final Release release=result;final String error=failure;
             main.post(()->{
                 updating=false;action.setEnabled(true);action.setText("检查更新");
                 if(isDestroyed()||isFinishing()||tab!=7)return;
                 boolean newer=release!=null&&Release.compare(release.version,Release.VERSION)>0;
                 AlertDialog.Builder d=new AlertDialog.Builder(this)
-                    .setTitle(newer?"发现 Android "+release.version:"版本更新")
-                    .setMessage(!ok?"暂时无法检查更新。可在发布页查看测试版。":release==null?
-                        "暂无正式版，请点「发布页」查看安卓测试版。":newer?
-                        "将由浏览器下载新版 APK，请按系统提示确认安装。更新前请先停止内核并保存设置。":
-                        "未发现比 "+Release.VERSION+" 更新的安卓安装包。")
+                    .setTitle(newer?"发现 Android "+release.version+(release.preview?" · 公开测试版":""):"版本更新")
+                    .setMessage(error!=null?error:release==null?
+                        "发布页暂无可用的安卓通用安装包，请稍后再试。":newer?
+                        (release.preview?"此版本仍在测试中，尚非正式版。\n\n":"")+
+                        "更新前请保存设置并暂停助手。下载后直接覆盖安装，请勿卸载。":
+                        "当前版本 "+Release.VERSION+"，未发现更高版本。已检查公开测试版和正式版。")
                     .setNegativeButton("关闭",null).setNeutralButton("发布页",(x,i)->openSite(Release.PAGE));
                 if(newer)d.setPositiveButton("一键下载",(x,i)->openSite(release.download));
                 d.show();
@@ -971,10 +975,15 @@ public final class MainActivity extends LibraryUi {
         ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.console_icon);
         icon.setBackground(shape(WHITE,14));icon.setClipToOutline(true);title.addView(icon,dp(54),dp(54));
         LinearLayout caption=stack(false);caption.setPadding(dp(12),0,0,0);
-        line(caption,"鲸鲸",19,INK,true,0);hint(caption,"Android "+Release.VERSION+" · 公开测试版");grow(title,caption);
+        String build="";
+        try{build="（"+getPackageManager().getPackageInfo(getPackageName(),0).getLongVersionCode()+"）";}
+        catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+        line(caption,"鲸鲸",19,INK,true,0);
+        hint(caption,"Android "+Release.VERSION+" · 公开测试版"+build);
+        grow(title,caption);
         append(box,title,0);
         append(box,button("检查更新",true,v->checkUpdate((TextView)v)),15);
-        hint(box,"目前仍在测试阶段，尚非正式版。「检查更新」仅查正式版，测试版请到下方发布页下载。");
+        hint(box,"目前仍在测试阶段，尚非正式版。「检查更新」包含 GitHub 上的公开测试版和正式版。");
         LinearLayout site=card(12);line(site,"项目与支持",19,INK,true,0);
         pair(site,button("项目官网",false,v->openSite(Release.SITE)),button("赞助团队",false,v->openSite(Release.SPONSOR)));
         hint(site,"赞助会打开项目团队的爱发电页面，完全自愿。");

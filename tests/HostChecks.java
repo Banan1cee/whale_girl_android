@@ -232,13 +232,49 @@ public class HostChecks {
         String name="WhaleGirl-"+ver+"-test.apk";
         return new JSONObject().put("name",name).put("browser_download_url",Release.PAGE+"/download/android-test/"+name);
     }
+    private static JSONObject beta(String version)throws Exception{
+        String tag="v"+version,name="WhaleGirl-"+version+".apk";
+        JSONObject apk=new JSONObject().put("name",name).put("state","uploaded").put("size",500)
+                .put("browser_download_url",Release.PAGE+"/download/"+tag+"/"+name);
+        return new JSONObject().put("tag_name",tag).put("draft",false).put("prerelease",true)
+                .put("assets",new JSONArray().put(apk));
+    }
     static void releases() throws Exception {
         JSONObject v=new JSONObject().put("tag_name","android-test");
         JSONArray list=new JSONArray().put(v.put("assets",new JSONArray().put(asset("0.6.1"))
             .put(asset("0.12.0")).put(asset("1.0.0").put("browser_download_url","https://example.org/wrong.apk"))));
         check(Release.select(list.toString()).version.equals("0.12.0"),"numeric release and trusted url");
         check(Release.compare("1.2.0","1.2.0")==0&&Release.compare("0.6.9","0.6.10")<0,"version order");
-        v.put("prerelease",true);check(Release.select(list.toString())==null,"skip prerelease");
+        v.put("prerelease",true);check(Release.select(list.toString())==null,"skip experimental preview");
+        JSONArray feed=new JSONArray().put(beta("0.7.3")).put(beta("0.8.0"));
+        Release latest=Release.select(feed.toString());
+        check(latest.preview&&"0.8.0".equals(latest.version),"public prerelease is visible");
+        check(latest.download.equals(Release.PAGE+"/download/v0.8.0/WhaleGirl-0.8.0.apk"),"exact GitHub download link");
+        feed.put(beta("0.10.0").put("draft",true));
+        check(Release.select(feed.toString()).version.equals("0.8.0"),"skip drafts even with assets");
+        feed.put(beta("0.9.0").put("prerelease",false));
+        check(!Release.select(feed.toString()).preview,"newer stable release wins");
+        feed.put(beta("0.10.0"));
+        check(Release.select(feed.toString()).version.equals("0.10.0"),"numeric ordering across channels");
+        feed.put(beta("0.10.0").put("prerelease",false));
+        check(!Release.select(feed.toString()).preview,"stable wins at equal version");
+        JSONObject bad=beta("0.11.0");
+        JSONObject apk=bad.getJSONArray("assets").getJSONObject(0);
+        JSONArray broken=new JSONArray().put(bad);
+        apk.put("state","starter");
+        check(Release.select(broken.toString())==null,"ignore incomplete uploads");
+        apk.put("state","uploaded").put("size",0);
+        check(Release.select(broken.toString())==null,"ignore empty assets");
+        apk.put("size",100).put("browser_download_url","https://example.org/WhaleGirl-0.11.0.apk");
+        check(Release.select(broken.toString())==null,"untrusted preview target");
+        for(String suffix:new String[]{"-internal.apk","-arm64-v8a.apk",".exe"}){
+            String badName="WhaleGirl-0.11.0"+suffix;
+            apk.put("name",badName).put("browser_download_url",Release.PAGE+"/download/v0.11.0/"+badName);
+            check(Release.select(broken.toString())==null,"not a universal public build");
+        }
+        JSONObject mismatch=beta("0.9.0").put("tag_name","v0.8.0");
+        mismatch.getJSONArray("assets").getJSONObject(0).put("browser_download_url",Release.PAGE+"/download/v0.8.0/WhaleGirl-0.9.0.apk");
+        check(Release.select(new JSONArray().put(mismatch).toString())==null,"tag does not match apk");
         v.put("prerelease",false).put("draft",true);check(Release.select(list.toString())==null,"skip draft");
         v.put("draft",false).put("assets",new JSONArray().put(asset("1.0.0").put("name","desktop.exe")));
         check(Release.select(list.toString())==null,"skip desktop bundles");
