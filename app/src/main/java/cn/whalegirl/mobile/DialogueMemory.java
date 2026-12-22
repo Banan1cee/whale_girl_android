@@ -7,7 +7,7 @@ import org.json.*;
 
 /** Pure on-device context selection. Nothing retrieved is a system instruction. */
 final class DialogueMemory {
-    static final int DEFAULT=5500, MAX_PAIRS=1000, MAX_CHARS=240000;
+    static final int DEFAULT=10000, DEFAULT_ROUNDS=60, MAX_PAIRS=1000, MAX_CHARS=240000;
     static final long DAY=86400000L, TTL=90*DAY;
     // In 0.8.0/1 the model form also wrote memory=false on first setup.
     // Saving a memory mode explicitly writes deepMemory (including false).

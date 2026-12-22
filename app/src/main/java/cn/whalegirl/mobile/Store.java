@@ -36,7 +36,7 @@ final class Store {
             ownerRevision=p.getString("ownerRevision","");
             memory=p.getBoolean("memory",false);
             deep=memory&&p.getBoolean("deepMemory",false);
-            turns=Math.max(1,Math.min(deep?100:10,p.getInt(deep?"recentRounds":"turns",deep?60:3)));
+            turns=Math.max(1,Math.min(deep?100:10,p.getInt(deep?"recentRounds":"turns",deep?DialogueMemory.DEFAULT_ROUNDS:3)));
             budget=DialogueMemory.budget(p.getInt("dialogueBudget",DialogueMemory.DEFAULT));
             outputTokens=Math.max(256,Math.min(1024,p.getInt("replyTokens",512)));
             merge=p.getInt("merge",750);
@@ -65,7 +65,7 @@ final class Store {
         }
         String memoryNotice(){
             if(!memory)return "";
-            return deep?"、同会话最近至多 "+turns+" 轮和相关旧对话摘录":"和同会话最近至多 "+turns+" 轮已提交对话";
+            return deep?"、同会话最近至多 "+turns+" 轮（含自动带入的近期问答）和相关旧对话摘录":"和同会话最近至多 "+turns+" 轮已提交对话";
         }
         ChatRule master(){
             for(ChatRule rule:rules.values())if(!rule.group&&rule.token.equals(owner))return rule;
@@ -265,7 +265,11 @@ final class Store {
         if(nickname.isEmpty())throw new IllegalArgumentException("请填写群内默认昵称");
         if(quiet&&start==end)throw new IllegalArgumentException("请设置不同的开始和结束时间");
         TalkBackLink.revoke(context);
-        prefs.edit().putString("nickname",nickname).putBoolean("memory",mode!=0)
+        SharedPreferences.Editor edit=prefs.edit();
+        // The local reply box outlives the journal. Re-enabling enhanced
+        // memory must not repopulate a journal the user asked us to erase.
+        if(config.deep&&mode!=2)edit.putLong("memoryClearedAt",System.currentTimeMillis());
+        edit.putString("nickname",nickname).putBoolean("memory",mode!=0)
             .putBoolean("deepMemory",mode==2).putInt(mode==2?"recentRounds":"turns",turns)
             .putInt("dialogueBudget",budget).putInt("replyTokens",output)
             .putInt("merge",merge).putBoolean("quiet",quiet).putInt("quietStart",start).putInt("quietEnd",end).apply();
@@ -367,7 +371,15 @@ final class Store {
         result.id=config.historyKey(rule);
         if(config.deep){
             result.speaker=speaker;
-            result.snapshot=journal.read(result.id,System.currentTimeMillis());
+            long now=System.currentTimeMillis();
+            List<DialogueMemory.Turn> recent=new ArrayList<>();
+            for(Entry e:items){
+                if(!DialogueMemory.matchesImport(rule,result.id,e.token,e.chat,e.group,
+                        e.submitted,e.echoed,e.time,now))continue;
+                // The local reply box does not verify group speaker identity.
+                recent.add(new DialogueMemory.Turn(e.time,e.input,e.output,""));
+            }
+            result.snapshot=journal.readForReply(result.id,recent,prefs.getLong("memoryClearedAt",0L),now);
         }else for(Entry i:entries()){
             if(i.submitted&&result.id.equals(i.token)&&i.group==rule.group&&i.chat.equals(rule.name))
                 result.shortTerm.add(0,new String[]{i.input,i.output});
@@ -380,31 +392,6 @@ final class Store {
         ChatRule r=config.rules.get(e.chat);
         if(r==null||r.group!=e.group||!config.historyKey(r).equals(e.token))return;
         journal.append(e.token,new DialogueMemory.Turn(e.time,e.input,e.output,speaker),System.currentTimeMillis());
-    }
-    List<DialogueMemory.Turn> recentForImport(ChatRule rule){
-        List<DialogueMemory.Turn> result=new ArrayList<>();
-        if(!config.deep||config.rules.get(rule.name)!=rule)return result;
-        String id=config.historyKey(rule);
-        long now=System.currentTimeMillis();
-        for(Entry e:entries()){
-            if(!DialogueMemory.matchesImport(rule,id,e.token,e.chat,e.group,e.submitted,e.echoed,e.time,now))continue;
-            // Do not infer a group member from the text of an older entry.
-            DialogueMemory.Turn t=new DialogueMemory.Turn(e.time,e.input,e.output,"");
-            if(t.usable(now))result.add(0,t);
-        }
-        return result;
-    }
-    Future<Integer> importRecent(ChatRule rule,List<DialogueMemory.Turn> reviewed){
-        if(!config.deep||config.rules.get(rule.name)!=rule||enabled||GroupDesk.active())
-            throw new IllegalArgumentException("状态已变化，请暂停后重新选择");
-        List<DialogueMemory.Turn> current=recentForImport(rule);
-        if(reviewed.isEmpty()||current.size()!=reviewed.size())throw new IllegalArgumentException("记录已变化，请重新选择");
-        for(int i=0;i<current.size();i++){
-            DialogueMemory.Turn t=current.get(i),r=reviewed.get(i);
-            if(t.time!=r.time||!t.input.equals(r.input)||!t.output.equals(r.output))
-                throw new IllegalArgumentException("记录已变化，请重新选择");
-        }
-        return journal.importRecent(config.historyKey(rule),current,System.currentTimeMillis());
     }
     void forgetChat(ChatRule r){
         if(config.rules.get(r.name)!=r)throw new IllegalArgumentException("请重新选择会话");

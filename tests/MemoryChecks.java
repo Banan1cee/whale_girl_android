@@ -78,12 +78,24 @@ public final class MemoryChecks {
     }
     static final class Fake implements MemoryJournal.Disk{
         final Map<String,String> data=new HashMap<>();
+        int writes;
         public Set<String> keys(){return new HashSet<>(data.keySet());}
         public String read(String key){return data.getOrDefault(key,"");}
-        public void write(String key,String text){data.put(key,text);}
+        public void write(String key,String text){data.put(key,text);writes++;}
         public void remove(String key){data.remove(key);}
     }
-    static void upgradeAndImport() throws Exception {
+    static Future<List<DialogueMemory.Turn>> read(MemoryJournal service,String id,long time){
+        return service.readForReply(id,Collections.emptyList(),0,time);
+    }
+    static void upgradeAndResume() throws Exception {
+        ok(DialogueMemory.DEFAULT==10000&&DialogueMemory.DEFAULT_ROUNDS==60,"new install context");
+        List<DialogueMemory.Turn> history=new ArrayList<>();
+        for(int i=0;i<65;i++)history.add(new DialogueMemory.Turn(now-10000+i,"请求"+i,"回答"+i,""));
+        DialogueMemory.Frame defaults=DialogueMemory.select(history,a,"","继续",DialogueMemory.DEFAULT_ROUNDS,DialogueMemory.DEFAULT,now);
+        ok(defaults.recent.size()==60&&defaults.recent.get(0)[1].equals("回答5")
+            &&defaults.recent.get(59)[1].equals("回答64")&&defaults.used<=10000,"most recent 60 turns in order");
+        ok(DialogueMemory.select(history,a,"","继续",100,20000,now).recent.size()==65,"preserve custom 100/20000");
+        ok(DialogueMemory.budget(5500)==5500,"keep saved 5500 preference");
         ok(DialogueMemory.needsEnhancedDefault(false,false,false),"new or old implicit off");
         ok(!DialogueMemory.needsEnhancedDefault(true,false,false),"explicit off stays off");
         ok(!DialogueMemory.needsEnhancedDefault(false,true,false),"legacy short stays short");
@@ -111,21 +123,35 @@ public final class MemoryChecks {
             service.append("g",last,now);
             List<DialogueMemory.Turn> batch=Arrays.asList(new DialogueMemory.Turn(last.time,last.input,last.output,""),
                     first,first,old(2,"过期","不要带入"));
-            ok(service.importRecent("g",batch,now).get()==1,"import only missing records");
-            ok(service.importRecent("g",batch,now).get()==0,"idempotent");
-            List<DialogueMemory.Turn> records=service.read("g",now).get();
+            // First read is the first actual follow-up. No other import call.
+            List<DialogueMemory.Turn> records=service.readForReply("g",batch,0,now).get();
+            ok(records.size()==2&&disk.writes==2,"merge missing confirmed reply before returning first snapshot");
+            ok(service.readForReply("g",batch,0,now).get().size()==2&&disk.writes==2,"no rewrite for duplicate turns");
+            ok(read(service,"g",now).get().size()==2,"stitched story persists after the reply box turns over");
             ok(records.size()==2&&story.equals(records.get(0).output)&&records.get(1).speaker.equals("小甲"),
                 "chronological and preserve known speaker");
-            ok(service.read("other",now).get().isEmpty(),"never cross conversation");
-            DialogueMemory.Frame frame=DialogueMemory.select(records,group,"小甲","刚才藏在哪里",60,5500,now);
+            ok(read(service,"other",now).get().isEmpty(),"never cross conversation");
+            DialogueMemory.Frame frame=DialogueMemory.select(records,group,"小甲","刚才藏在哪里",DialogueMemory.DEFAULT_ROUNDS,DialogueMemory.DEFAULT,now);
             JSONObject payload=new JSONObject(new String(Model.payload(Providers.GLM.base,"test","角色",frame.input,true,
                     120,frame.recent),StandardCharsets.UTF_8));
             JSONArray messages=payload.getJSONArray("messages");
             ok(messages.length()==6&&story.equals(messages.getJSONObject(2).getString("content"))
                 &&"assistant".equals(messages.getJSONObject(2).getString("role")),"full prior story in next request");
+            long clearTime=now-5000;
+            DialogueMemory.Turn fresh=new DialogueMemory.Turn(now-50,"新来信","新回复","");
+            List<DialogueMemory.Turn> after=service.readForReply("g",Arrays.asList(first,fresh,last),clearTime,now).get();
+            ok(after.size()==1&&after.get(0).output.equals("新回复"),"do not resurrect pre-clear replies");
+            ok(service.readForReply("g",batch,now,now).get().isEmpty()&&!disk.data.containsKey("g"),
+                "clear even with a still populated local box");
+            List<DialogueMemory.Turn> copy=new ArrayList<>(Arrays.asList(first,old(1,"旧","答"),old(-1,"未来","答")));
+            Future<List<DialogueMemory.Turn>> pending=service.readForReply("scope",copy,0,now);
+            copy.clear();
+            ok(pending.get().size()==1,"immutable request snapshot excluding expired or future replies");
+            service.forget("scope");
+            ok(read(service,"scope",now).get().isEmpty(),"clear is serialized after automatic merge");
             disk.data.put("bad","broken");
-            ok(service.importRecent("bad",batch,now).get()==-1&&disk.data.get("bad").equals("broken"),
-                "import never overwrites unreadable data");
+            ok(service.readForReply("bad",batch,0,now).get().isEmpty()&&service.unavailable&&disk.data.get("bad").equals("broken"),
+                "automatic merge never overwrites unreadable data");
         }finally{worker.shutdownNow();}
     }
     static void persistence() throws Exception {
@@ -135,25 +161,25 @@ public final class MemoryChecks {
             MemoryJournal service=new MemoryJournal(disk,worker);
             for(int i=0;i<5;i++)service.append("card"+i,old(1,"聊天"+i,"答"+i),now);
             for(int i=0;i<5;i++){
-                List<DialogueMemory.Turn> data=service.read("card"+i,now).get();
+                List<DialogueMemory.Turn> data=read(service,"card"+i,now).get();
                 ok(data.size()==1&&data.get(0).output.equals("答"+i),"isolated journal "+i);
             }
             service.append("card0",old(1,"聊天0","答0"),now);
-            ok(service.read("card0",now).get().size()==1,"duplicate echo");
+            ok(read(service,"card0",now).get().size()==1,"duplicate echo");
             service.forget("card0");
-            ok(service.read("card0",now).get().isEmpty()&&!service.read("card1",now).get().isEmpty(),"clear just one");
+            ok(read(service,"card0",now).get().isEmpty()&&!read(service,"card1",now).get().isEmpty(),"clear just one");
             service.retain(Collections.singleton("card1"),now);
-            ok(service.read("card2",now).get().isEmpty()&&disk.data.size()==1,"remove orphaned scope");
-            ok(service.read("card1",now+91*DialogueMemory.DAY).get().isEmpty()&&disk.data.isEmpty(),"prune on read");
+            ok(read(service,"card2",now).get().isEmpty()&&disk.data.size()==1,"remove orphaned scope");
+            ok(read(service,"card1",now+91*DialogueMemory.DAY).get().isEmpty()&&disk.data.isEmpty(),"prune on read");
             disk.data.put("damaged","corrupted");
             service.append("damaged",old(1,"输入","输出"),now);
-            ok(service.read("damaged",now).get().isEmpty()&&service.unavailable&&disk.data.get("damaged").equals("corrupted"),"no overwrite on decode failure");
+            ok(read(service,"damaged",now).get().isEmpty()&&service.unavailable&&disk.data.get("damaged").equals("corrupted"),"no overwrite on decode failure");
             service.retain(Collections.emptySet(),now);
-            ok(service.read("damaged",now).get().isEmpty()&&disk.data.isEmpty(),"explicit full clear");
+            ok(read(service,"damaged",now).get().isEmpty()&&disk.data.isEmpty(),"explicit full clear");
         }finally{worker.shutdownNow();}
     }
     public static void main(String[] args) throws Exception {
-        privateContext();isolation();persistence();upgradeAndImport();
+        privateContext();isolation();persistence();upgradeAndResume();
         System.out.println("PASS: "+n+" memory checks");
     }
 }

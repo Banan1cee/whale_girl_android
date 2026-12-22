@@ -42,37 +42,36 @@ final class MemoryJournal {
     void forget(String id){
         serial.execute(()->{try{disk.remove(id);}catch(Exception e){unavailable=true;}});
     }
-    Future<List<DialogueMemory.Turn>> read(String id,long now){
-        return serial.submit(()->{
-            try{return open(id,now);}
-            catch(Exception e){unavailable=true;return Collections.<DialogueMemory.Turn>emptyList();}
-        });
-    }
-    // Merge only the reviewed local replies, preserving any newer or richer
-    // journal entry. Sorting and duplicate detection happen on the serial queue.
-    Future<Integer> importRecent(String id,List<DialogueMemory.Turn> reviewed,long now){
-        List<DialogueMemory.Turn> copy=new ArrayList<>(reviewed);
+    // An incoming message should already see the recent story on its first
+    // follow-up. Merge and read on the same queue, before building the prompt.
+    Future<List<DialogueMemory.Turn>> readForReply(String id,List<DialogueMemory.Turn> recent,
+                                                    long clearedAt,long now){
+        List<DialogueMemory.Turn> copy=new ArrayList<>(recent);
         return serial.submit(()->{
             try{
                 List<DialogueMemory.Turn> records=open(id,now);
-                List<DialogueMemory.Turn> added=new ArrayList<>();
+                boolean changed=records.removeIf(t->t.time<=clearedAt);
                 for(DialogueMemory.Turn item:copy){
-                    if(!item.usable(now)||now-item.time>=DialogueMemory.DAY)continue;
+                    if(item.time<=clearedAt||now-item.time>=DialogueMemory.DAY||!item.usable(now))continue;
                     boolean known=false;
                     for(DialogueMemory.Turn t:records){
                         if(t.time==item.time&&t.input.equals(item.input)&&t.output.equals(item.output)){
                             known=true;break;
                         }
                     }
-                    if(!known){records.add(item);added.add(item);}
+                    // Keep the journal's original speaker when a reply is in both places.
+                    if(!known){records.add(item);changed=true;}
                 }
-                if(added.isEmpty())return 0;
+                if(!changed)return records;
                 records.sort(Comparator.comparingLong(t->t.time));
                 List<DialogueMemory.Turn> kept=DialogueMemory.bounded(records,now);
-                added.retainAll(kept);
-                if(!added.isEmpty())disk.write(id,DialogueMemory.pack(kept));
-                return added.size();
-            }catch(Exception e){unavailable=true;return -1;}
+                if(kept.isEmpty())disk.remove(id);
+                else disk.write(id,DialogueMemory.pack(kept));
+                return kept;
+            }catch(Exception e){
+                unavailable=true;
+                return Collections.<DialogueMemory.Turn>emptyList();
+            }
         });
     }
     void append(String id,DialogueMemory.Turn turn,long now){

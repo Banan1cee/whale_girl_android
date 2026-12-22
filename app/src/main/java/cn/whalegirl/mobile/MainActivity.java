@@ -1006,45 +1006,6 @@ public final class MainActivity extends LibraryUi {
             current[0]=values[i];label.setText(title+"   ·   "+labels[i]);dialog.dismiss();
         }).setNegativeButton("取消",null).show();
     }
-    private void importConversation(){
-        if(busy()){toast("请先暂停助手，再带入对话");return;}
-        if(!store.config.deep){toast("请先保存增强记忆设置");return;}
-        List<ChatRule> choices=new ArrayList<>();
-        List<String> labels=new ArrayList<>();
-        for(ChatRule r:store.config.rules.values()){
-            int count=store.recentForImport(r).size();
-            if(count==0)continue;
-            choices.add(r);
-            labels.add((r.group?"群聊 · ":"私聊 · ")+r.name+"　"+count+" 轮");
-        }
-        if(choices.isEmpty()){toast("24 小时内没有可带入的已确认回复");return;}
-        options("选择一个会话",labels,null,"",i->{
-            ChatRule rule=choices.get(i);
-            List<DialogueMemory.Turn> turns=store.recentForImport(rule);
-            if(turns.isEmpty()||busy()){toast("记录或运行状态已变化，请重新选择");return;}
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("带入「"+rule.name+"」的近期对话？")
-                    .setMessage("只处理鲸鲸在过去 24 小时保存的 "+turns.size()+" 轮已确认问答，自动跳过重复项。"
-                        +"不会读取微信历史，也不会立即调用模型或发消息。\n\n"
-                        +"内容在本机加密保留最长 90 天。以后回复此会话时，历史可能发给所选模型并增加费用。")
-                    .setNegativeButton("取消",null).setPositiveButton("确认带入",(d,w)->{
-                        if(busy()){toast("请先暂停助手");return;}
-                        final java.util.concurrent.Future<Integer> job;
-                        try{job=store.importRecent(rule,turns);}
-                        catch(IllegalArgumentException ex){toast(ex.getMessage());return;}
-                        new Thread(()->{
-                            int result;
-                            try{result=job.get();}catch(Exception e){result=-1;}
-                            final int count=result;
-                            main.post(()->{
-                                if(isFinishing()||isDestroyed())return;
-                                toast(count<0?"带入失败，请检查本机记忆存储":count==0?"已核对，没有新增问答":"已带入 "+count+" 轮问答");
-                            });
-                        },"whale-memory-import").start();
-                    }).create();
-            dialog.show();
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
-        });
-    }
     private void forgetConversation(){
         if(store.enabled||GroupDesk.active()){toast("请先暂停，再清除会话记忆");return;}
         List<ChatRule> rules=new ArrayList<>(store.config.rules.values());
@@ -1081,8 +1042,6 @@ public final class MainActivity extends LibraryUi {
                 new int[]{2000,5500,10000,20000},budget," Token"));
         append(box,cost,8);
         TextView note=hint(box,"对话预算按本轮来信和历史估算，优先保留最近的完整问答。人设和生成上限另计。");
-        TextView bring=button("带入近期对话",false,v->importConversation());
-        append(box,bring,8);
         append(box,advanced,10);append(box,detail,6);
         append(detail,button("生成上限   ·   "+output[0]+" Token",false,v->numberChoice((TextView)v,"生成上限",
                 new int[]{256,512,768,1024},output," Token")),10);
@@ -1097,15 +1056,13 @@ public final class MainActivity extends LibraryUi {
             depth.setText("最近轮数   ·   "+turns[0]+" 轮");
             depth.setVisibility(mode[0]==0?View.GONE:View.VISIBLE);
             cost.setVisibility(mode[0]==2?View.VISIBLE:View.GONE);note.setVisibility(cost.getVisibility());
-            bring.setVisibility(mode[0]==2&&c.deep?View.VISIBLE:View.GONE);
             desc.setText(mode[0]==0?"不附带历史对话。回复记录仍在本机短期保留。":mode[0]==1?
                 "从 24 小时内的回复记录里取同一会话已提交的问答，随下次来信发给模型。":
-                "每个会话单独加密保留新对话，最长 90 天。近期问答和相关旧对话可能发给所选模型，增加用量。"
-                +(c.deep?"":"保存后可选择带入近期对话。"));
+                "自动接上同一会话最近 24 小时内已确认的问答。记忆在本机加密保留最长 90 天，相关历史会发给所选模型，可能增加费用。");
         };
         memory.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("会话记忆")
             .setSingleChoiceItems(memoryChoices,mode[0],(dialog,i)->{
-                if(mode[0]!=i)turns[0]=i==2?(c.deep?c.turns:60):(!c.deep?c.turns:3);
+                if(mode[0]!=i)turns[0]=i==2?(c.deep?c.turns:DialogueMemory.DEFAULT_ROUNDS):(!c.deep?c.turns:3);
                 mode[0]=i;reflect.run();dialog.dismiss();
             }).setNegativeButton("取消",null).show());
         reflect.run();
@@ -1137,7 +1094,7 @@ public final class MainActivity extends LibraryUi {
         };
         append(box,button("保存运行设置",true,v->{
             if(c.deep&&mode[0]!=2)new AlertDialog.Builder(this)
-                .setTitle("关闭增强记忆并删除存档？").setMessage("保存后将删除所有会话的本机增强记忆，短期回复记录仍保留。")
+                .setTitle("关闭增强记忆并删除存档？").setMessage("保存后将删除所有会话的本机增强记忆。短期回复记录仍保留，再次开启增强记忆时不会自动恢复已删除的内容。")
                 .setNegativeButton("取消",null).setPositiveButton("关闭并删除",(d,i)->save.run()).show();
             else save.run();
         }),12);
