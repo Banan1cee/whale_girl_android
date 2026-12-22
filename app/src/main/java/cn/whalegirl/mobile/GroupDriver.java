@@ -57,7 +57,21 @@ final class GroupDriver {
     int retractAttempts,retracted,retractSkipped;
     boolean triedReveal,focusGap;
     int advances,restoredBottom;
-    private boolean triedAdvance;
+    private boolean triedAdvance,advanced;
+    int suffixRestores;
+    // A raised WeChat card may still advertise SCROLL_FORWARD after the bottom
+    // has moved up. Require the complete visible suffix, including our exact
+    // previous outgoing part, with no new or unresolved rows. Never apply this
+    // to a first send, a repeated ending or an unchanged viewport.
+    private boolean completeSuffix(GroupPage f,List<String> rows){
+        int n=rows.size();
+        if(!advanced||selected.part<1||n<3||n>=previous.size()||proofCommon!=n||rows.contains("")
+                ||f.lastRow.top>=oldRowTop||f.lastRow.bottom>f.listArea.bottom+2
+                ||f.last()==null||f.last().left||!f.last().text.equals(selected.lastOut)
+                ||f.last().control!=lastControl||lastControl==0||!ourEditor(f))return false;
+        List<String> end=rows.subList(n-2,n);
+        return !end.get(0).equals(end.get(1))&&unique(previous,end)&&unique(rows,end);
+    }
     private int oldList,oldTop,oldBottom,oldRowTop,oldRowBottom;
     // On Reno Ace the system clips a row to the list's visible rectangle.
     // It may still expose a nickname where the message body used to be.
@@ -221,6 +235,7 @@ final class GroupDriver {
         ownText="";ownId="";ownNode=0;ownSeen=-1;
     }
     void phase(Phase next,long time){
+        if(next!=Phase.STAY&&next!=Phase.VERIFY)beforeClick=null;
         releaseDraft();focusGap=false;undoing=false;abortForNew=false;beforeUndo=null;
         phase=next;since=time;stable="";window=-1;obscured=-1;waitingPosition=false;positionSince=-1;
         layoutWait=false;awaitingClear=false;waitingKeyboard=false;
@@ -354,9 +369,50 @@ final class GroupDriver {
         return a.equals(b)||reliable(a,b,b.size(),shared(a,b,b.size()));
     }
     int corrected,anchorLost,lastOld,lastCurrent,lastShared;
+    int recoveredEcho,restartedAtEnd;
+    // One in-memory checkpoint per click, invalidated by a new turn, draft,
+    // navigation or timeout. Never use it to resend or resume a cancelled part.
+    private List<String> beforeClick;
+    private int clickedList;
+    private void rememberClick(GroupPage f,List<String> rows){
+        beforeClick=null;
+        if(f.byContinuity||rows.isEmpty()||f.last()==null)return;
+        String sent=new GroupQueue.Bubble(selected.answer,"",false).signature();
+        if(rows.contains(sent))return;
+        beforeClick=rows;
+        clickedList=f.messageList.hashCode();
+    }
+    private int echoIndex(GroupPage f,List<String> current,long now){
+        if(beforeClick==null||selected.lastOut.isEmpty()||now-selected.lastSent>GroupQueue.MAX_WAIT
+                ||f.byContinuity||f.window!=stayWindow||f.messageList.hashCode()!=clickedList
+                ||f.buttons!=0||f.hasInput()||!f.chat(selected.rule))return -1;
+        String sent=new GroupQueue.Bubble(selected.lastOut,"",false).signature();
+        int i=current.lastIndexOf(sent);
+        if(i<1||current.indexOf(sent)!=i||current.size()-i-1>GroupQueue.MAX_BURST)return -1;
+        // Recover a late right bubble only immediately after the original
+        // ending. A right bubble farther down is a different outgoing turn.
+        int n=beforeClick.size();
+        String prev=beforeClick.get(n-1);
+        if(prev.isEmpty()||!prev.equals(current.get(i-1)))return -1;
+        GroupQueue.Bubble row=f.bubbles.get(i-1);
+        boolean sameNode=lastControl!=0&&row.control==lastControl
+            &&unique(beforeClick,Collections.singletonList(prev))&&unique(current,Collections.singletonList(prev));
+        if(!sameNode){
+            if(i<2||n<2)return -1;
+            List<String> pair=beforeClick.subList(n-2,n);
+            if(pair.contains("")||pair.get(0).equals(pair.get(1))||!unique(beforeClick,pair)
+                    ||!unique(current,pair)||!pair.equals(current.subList(i-2,i)))return -1;
+        }
+        for(int j=i+1;j<current.size();j++){
+            GroupQueue.Bubble b=f.bubbles.get(j);
+            if(b==null||!b.left||Policy.content(b.text).isEmpty())return -1;
+        }
+        return i;
+    }
     private void track(GroupPage f,long now){
         GroupQueue.Lane l=selected;
         if(f.hasInput()||f.buttons>0){
+            beforeClick=null;
             if(undoing&&now-since>1800){undoing=false;beforeUndo=null;l.state="请检查微信草稿";}
             // No action on a draft. Any previously planned response is discarded;
             // clearing the field can only establish a NEW baseline.
@@ -381,6 +437,7 @@ final class GroupDriver {
         }
         List<String> current=snapshot(f);
         if(!settle(key(current),f.window,now))return;
+        if(beforeClick!=null&&now-selected.lastSent>GroupQueue.MAX_WAIT)beforeClick=null;
         if(previous==null){
             if(switchIfWaiting(f,now))return;
             if(f.last()==null&&overlap(current,current)<0){l.state="等文字气泡";return;}
@@ -392,12 +449,24 @@ final class GroupDriver {
         if(!current.equals(previous)){
             int from=overlap(previous,current);
             lastOld=previous.size();lastCurrent=current.size();lastShared=shared(previous,current,current.size());
+            if(from<0&&beforeClick!=null&&!f.canAdvance()&&!l.pending()&&!l.dirty&&l.worker==null){
+                int echo=echoIndex(f,current,now);
+                if(echo>=0){from=echo+1;recoveredEcho++;beforeClick=null;}
+            }
             if(from<0){
                 // A new system notification from an approved peer is independent
                 // of this viewport. Never send based on a lost or scrolled anchor.
                 if(!waitingPosition){
                     anchorLost++;waitingPosition=true;positionSince=now;
                     if(l.pending())l.miss("消息位置变化，已取消待发");
+                }
+                // At a positively identified bottom, do not ask the user to
+                // restore a layout that no longer exists. Establish a baseline
+                // only. Never process any row visible during this reset.
+                if(now-positionSince>=2400&&now-observed>=600&&f.atBottom()&&!f.byContinuity
+                        &&f.last()!=null&&!l.pending()&&!l.dirty&&l.worker==null){
+                    previous=current;beforeClick=null;waitingPosition=false;positionSince=-1;
+                    restartedAtEnd++;l.state="已定位，等待新消息";
                 }
                 switchIfWaiting(f,now);
                 return;
@@ -408,7 +477,10 @@ final class GroupDriver {
             }
             if(from==current.size()||from!=previous.size())corrected++;
             previous=current;
-            if(from<current.size())queue.append(l,f.bubbles,from,now);
+            if(from<current.size()){
+                beforeClick=null;
+                queue.append(l,f.bubbles,from,now);
+            }
             return;
         }
         if(switchIfWaiting(f,now))return;
@@ -416,7 +488,7 @@ final class GroupDriver {
         if(!queue.eligible(l,f.last(),now))return;
         rememberControls(f);
         oldList=f.messageList.hashCode();oldTop=f.listArea.top;oldBottom=f.listArea.bottom;
-        oldRowTop=f.lastRow.top;oldRowBottom=f.lastRow.bottom;triedAdvance=false;
+        oldRowTop=f.lastRow.top;oldRowBottom=f.lastRow.bottom;triedAdvance=false;advanced=false;
         proofPart=l.part+1;proofTotal=l.parts.size();
         proofOld=previous.size();proofCurrent=proofCommon=proofFlags=0;
         int source=f.editor.hashCode();
@@ -508,13 +580,14 @@ final class GroupDriver {
                 &&overlap(previous,current)<0){
             triedAdvance=true;
             waitLayout("bottom");
-            if(port.advance(f,l.rule,l.answer))advances++;
+            advanced=port.advance(f,l.rule,l.answer);
+            if(advanced)advances++;
             return;
         }
-        // The gesture can reveal new activity. Re-check an actual bottom,
-        // original incoming/outgoing control and draft on fresh frames.
-        if(triedAdvance&&(!ourEditor(f)||f.messageList.hashCode()!=oldList||f.canAdvance()
-                ||!eligible||tail.control!=lastControl||lastControl==0)){
+        // Re-read the original outgoing control and the unmodified draft.
+        boolean needsSuffix=triedAdvance&&(f.canAdvance()||f.messageList.hashCode()!=oldList);
+        if(triedAdvance&&(!ourEditor(f)||!eligible||tail.control!=lastControl||lastControl==0
+                ||needsSuffix&&!completeSuffix(f,current))){
             if(now-since>=3400&&ownSeen>=0&&now-ownSeen>=160){cancelUnsent(f,now);return;}
             waitLayout("bottom");return;
         }
@@ -551,7 +624,7 @@ final class GroupDriver {
         // Layout stability depends on the verified bottom and the editor, not
         // on the animation of unrelated rows at the top of the viewport.
         List<String> anchor=current.subList(Math.max(0,current.size()-(viaPair?2:3)),current.size());
-        if(layoutWait&&!settle(f.field.top+"/"+f.field.bottom+"/"+key(anchor),f.window,now))return;
+        if(layoutWait&&!settle(f.field.top+"/"+f.field.bottom+"/"+(needsSuffix?f.lastRow.top+"/"+key(current):key(anchor)),f.window,now))return;
         if(now-since<180)return;
         releaseDraft();
         if(!port.click(f.send)){stop("微信未接受点击，已暂停");return;}
@@ -559,6 +632,8 @@ final class GroupDriver {
         if(viaBottom)reanchored++;
         if(viaPair)paired++;
         if(triedAdvance)restoredBottom++;
+        if(needsSuffix)suffixRestores++;
+        rememberClick(f,current);
         rememberControls(f);
         flow="none";
         previous=current;
@@ -712,6 +787,10 @@ final class GroupDriver {
                 if(index>=0&&bottomProof(f,current,index+3))from=index+3;
             }
             if(from<0&&current.size()>=3&&pairProof(f,current,current.size()-1))from=current.size()-1;
+            if(from<0&&!f.canAdvance()){
+                int i=echoIndex(f,current,now);
+                if(i>=0){from=i;recoveredEcho++;}
+            }
             if(from>=0)for(int i=from;i<current.size();i++){
                 GroupQueue.Bubble b=f.bubbles.get(i);
                 if(b!=null&&!b.left&&b.text.equals(l.lastOut)){echo=i;break;}
@@ -721,13 +800,20 @@ final class GroupDriver {
                 boolean uninterrupted=echo==from&&echo==current.size()-1&&f.window==stayWindow;
                 previous=current;phase(Phase.STAY,now);l.state="等待新消息";verified++;
                 queue.afterEcho(l,f.bubbles.get(echo),uninterrupted,now);
-                if(echo+1<current.size())queue.append(l,f.bubbles,echo+1,now);
+                if(echo+1<current.size()){
+                    beforeClick=null;
+                    queue.append(l,f.bubbles,echo+1,now);
+                }
                 return;
             }
             // The field cleared in this exact chat but WeChat did not expose an
             // identifiable outgoing bubble. Do not retry or mark it delivered.
             // A stable new baseline permits only subsequent changes to trigger.
             if(!settle(key(current),f.window,now)||now-since<2300)return;
+            // A partial last row can turn into a visible copy of the just
+            // posted bubble when a new message lifts it above the footer.
+            if(!current.isEmpty()&&!current.get(current.size()-1).isEmpty()
+                    &&!current.equals(beforeClick))beforeClick=null;
             previous=current.isEmpty()||overlap(current,current)<0?null:current;
             if(l.awaitingEcho)l.miss("回显未确认，停止分条");
             phase(Phase.STAY,now);l.state="回显未确认";unconfirmed++;

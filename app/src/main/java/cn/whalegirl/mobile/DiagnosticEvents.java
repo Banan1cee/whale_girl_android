@@ -26,6 +26,7 @@ final class DiagnosticEvents {
         EMPTY("聊天页缺少可用的末条气泡"), READY("聊天已核实"),
         FOCUS_LOST("微信前台窗口暂不可用"), FOCUS_BACK("前台窗口恢复，间隔毫秒"),
         UNAVAILABLE("窗口或控件暂不可用"), OPEN("核对目标聊天"), BACK("切换会话"),
+        RELOCATE("按已发气泡恢复/仅从下一条开始"),
         NO_ANCHOR("原消息位置丢失"), KEYBOARD("输入框位置变化"), HOLD("等待标题恢复"),
         DRAFT("草稿待检查"), ROLLBACK("尝试清理本轮草稿"), CLEARED("已确认清空本轮草稿"),
         TOO_LONG("来信超过处理上限"), BURST("连发超过处理上限"), THROTTLE("模型请求限频，等待中"),

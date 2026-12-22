@@ -429,6 +429,138 @@ public final class GroupChecks {
         h.show(pairList("新的","旧",1));
         ok(h.opened==1&&h.taps==0&&h.d.selected.rule==friend,"list can launch directly");
     }
+    // Simulate frames arriving unevenly. Keep the first frame of a
+    // newly visible echo separate from clearing the editor.
+    static void delayedFrames(){
+        for(int run=0;run<24;run++){
+            boolean group=run%2==1;
+            Robot h=new Robot(Arrays.asList(friend,C));
+            Screen s=group?new Screen(C.name,"历史"):single();
+            List<String> pieces=new ArrayList<>();
+            for(int i=0;i<5;i++)pieces.add((run%4>=2?"重复":Integer.toString(i))+paragraph(39)+"。");
+            prepare(h,s,String.join("",pieces));
+            for(int i=0;i<5;i++){
+                for(int j=0;j<12&&h.clicks<=i;j++)h.show(s.r);
+                ok(h.clicks==i+1&&h.fills==i+1&&h.confirmed==i,"in-order fill "+run+"/"+i);
+                String text=s.editor.name;
+                ok(text.equals(pieces.get(i)),"no truncation or reordering");
+                for(int j=0;j<(run+i)%3;j++)h.show(s.r);
+                s.editor.name="";
+                for(int j=0;j<(run+2*i)%6;j++)h.show(s.r);
+                ok(h.clicks==i+1&&h.fills==i+1&&h.confirmed==i,"no advance just because editor cleared");
+                s.echo(text);h.show(s.r);
+                ok(h.confirmed==i+1,"newly appended exact echo");
+            }
+            h.stable(s.r);s.list.children.remove(0);
+            s.left("再说说");s.left("还有吗");h.stable(s.r);h.now+=950;
+            List<GroupQueue.Call> next=h.q.issue(h.now);
+            ok(h.clicks==5&&h.erased==0&&next.size()==1&&next.get(0).prompt.contains("再说说")
+                &&next.get(0).prompt.contains("还有吗"),"five delayed parts then two lines "+run);
+        }
+    }
+    static void fiveThenTwo(){
+        for(int mode=0;mode<5;mode++){
+            Screen s=new Screen(C.name,"旧消息");
+            s.left("旧一");s.left("旧二");
+            s.list.bounds.set(0,214,1080,2115);s.editor.bounds.set(149,2133,861,2251);
+            Robot h=new Robot(ALL);
+            StringBuilder all=new StringBuilder();
+            for(int i=1;i<=5;i++)all.append(i).append(paragraph(39)).append("。");
+            prepare(h,s,all.toString());
+            int posted=0;
+            for(int i=0;i<90&&posted<5;i++){
+                h.show(s.r);
+                if(h.fills==3&&h.advances==0&&h.clicks==2){
+                    AccessibilityNodeInfo row=s.list.children.get(s.list.children.size()-1);
+                    String text=row.name;
+                    s.editor.bounds.top=1975;
+                    s.list.bounds.bottom=row.bounds.bottom=1952;
+                    row.name="";s.list.forward=true;
+                    h.stable(s.r);ok(h.advances==1&&h.clicks==2,"one scroll on third part "+mode);
+                    s.list.children.remove(0);row.name=text;
+                    if(mode!=1)row.bounds.set(600,1500,990,1936);
+                    if(mode==2)s.left("刚来的消息");
+                    if(mode==3)s.editor.name+="人工更改";
+                    if(mode==4)s.list.children.get(0).children.get(1).name="不同的历史";
+                    h.stable(s.r);
+                    if(mode>0){
+                        for(int j=0;j<20;j++)h.show(s.r);
+                        ok(h.clicks==2&&h.d.suffixRestores==0,"stop unsafe third part "+mode);
+                        break;
+                    }
+                    ok(h.d.proofOld==6&&h.d.proofCurrent==5&&h.d.proofCommon==5&&h.d.proofFlags==125,
+                        "match original counters 6/5/5/125");
+                    ok(h.clicks==3&&h.d.suffixRestores==1,"recover a fully matching outgoing suffix");
+                }
+                if(h.clicks>posted){
+                    s.list.forward=false;s.editor.bounds.top=2133;s.list.bounds.bottom=2115;
+                    if(posted>0)s.list.children.get(s.list.children.size()-1).bounds.set(600,1300,990,1700);
+                    String sent=s.editor.name;s.echo(sent);
+                    s.list.children.get(s.list.children.size()-1).bounds.set(600,1724,990,2115);
+                    posted=h.clicks;
+                }
+            }
+            if(mode>0)continue;
+            h.stable(s.r);
+            ok(posted==5&&h.confirmed==5&&h.erased==0,"all five parts received exactly once");
+            s.list.children.remove(0);s.list.children.remove(0);
+            s.list.children.get(s.list.children.size()-1).bounds.set(600,1120,990,1450);
+            s.left("再说一点");s.left("你觉得呢");h.stable(s.r);h.now+=950;
+            List<GroupQueue.Call> jobs=h.q.issue(h.now);
+            ok(jobs.size()==1&&jobs.get(0).prompt.contains("再说一点")&&jobs.get(0).prompt.contains("你觉得呢"),
+                "next two new messages after five outgoing parts");
+        }
+    }
+    static void lateThenBurst(){
+        for(int mode=0;mode<10;mode++){
+            Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
+            s.left("上一轮");s.left("前一条");
+            prepare(h,s,"第一句。第二句。");h.stable(s.r);
+            ok(h.clicks==1&&h.d.phase==GroupDriver.Phase.VERIFY,"submitted once");
+            s.editor.name="";
+            AccessibilityNodeInfo hidden=s.list.add(node("View","",500,1260,580,1320));
+            if(mode!=1){
+                h.stable(s.r);h.now+=2450;h.stable(s.r);
+                ok(h.d.unconfirmed==1&&h.d.phase==GroupDriver.Phase.STAY,"initial echo concealed");
+            }
+            s.list.children.remove(hidden);
+            // A previously blank outgoing row becomes readable only when the
+            // next two messages move it up, cropping unrelated top history.
+            s.list.children.remove(0);
+            s.list.children.get(0).children.get(1).name="部分记录";
+            if(mode==1)s.list.children.get(1).children.get(1).name="第二条重排";
+            if(mode==2)s.list.children.get(2).children.get(1).name="其他上下文";
+            if(mode==3)s.echo("第一句。第二句。");
+            s.echo(mode==4?"无关的右侧气泡":"第一句。第二句。");
+            if(mode==5)s.list.forward=true;
+            if(mode==6)h.now+=GroupQueue.MAX_WAIT+50;
+            if(mode==7)s.editor.name="自己的草稿";
+            if(mode==8)s.echo("手动追加的回复");
+            if(mode==9)s.title.name=A.name+" (22)";
+            s.left("接着说");s.left("然后呢");
+            h.stable(s.r);h.stable(s.r);h.now+=900;
+            List<GroupQueue.Call> jobs=h.q.issue(h.now);
+            if(mode<=1){
+                ok(jobs.size()==1&&jobs.get(0).prompt.equals("接着说\n然后呢"),"only two new messages after unique echo "+mode);
+                ok(!h.d.waitingPosition&&h.d.recoveredEcho==1,"recovered without asking to scroll");
+                ok(h.d.verified==(mode==1?1:0),"do not infer late delivery");
+            }else ok(jobs.isEmpty(),"no recovery from unsafe context "+mode);
+            ok(h.clicks==1&&h.erased==0,"no replay or draft removal");
+        }
+        for(int mode=0;mode<3;mode++){
+            Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();h.stable(s.r);
+            s.list.children.clear();s.left("无法核实的旧消息");
+            s.list.backward=mode!=2;s.list.forward=mode==1;
+            h.stable(s.r);h.now+=2800;h.stable(s.r);
+            ok(h.d.waitingPosition==(mode!=0)&&h.q.issue(h.now).isEmpty(),"bottom reset never queues visible history");
+            if(mode==0){
+                ok(h.d.restartedAtEnd==1,"adopt positive bottom once");
+                s.left("再发一条");h.stable(s.r);h.now+=900;
+                List<GroupQueue.Call> jobs=h.q.issue(h.now);
+                ok(jobs.size()==1&&jobs.get(0).prompt.equals("再发一条"),"accept only a future append");
+            }
+        }
+    }
     static void uncertain(){
         Robot h=new Robot(Arrays.asList(friend,A));Screen chat=single();h.stable(chat.r);
         chat.left("开始");h.stable(chat.r);h.now+=1000;
@@ -1085,7 +1217,7 @@ public final class GroupChecks {
         ok(ReplyParts.split(paragraph(50)).size()==1,"short text stays together");
     }
     public static void main(String[] args){
-        croppedGroup();twoStableRows();segmented();
+        delayedFrames();lateThenBurst();fiveThenTwo();croppedGroup();twoStableRows();segmented();
         three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();paragraphs();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
     }
 }

@@ -40,11 +40,13 @@ public class AccessibilityNodeInfo {
     public String description="";
     public String getContentDescription(){return description;}
     public static class AccessibilityAction {
+        public static final AccessibilityAction ACTION_SCROLL_BACKWARD=new AccessibilityAction();
         public static final AccessibilityAction ACTION_SCROLL_FORWARD=new AccessibilityAction();
         public static final AccessibilityAction ACTION_SET_TEXT=new AccessibilityAction();
     }
-    public boolean forward;
-    public List<AccessibilityAction> getActionList(){if(forward)return Arrays.asList(AccessibilityAction.ACTION_SCROLL_FORWARD);return isEditable()?Arrays.asList(AccessibilityAction.ACTION_SET_TEXT):Collections.emptyList();}
+    public boolean forward,backward;
+    public List<AccessibilityAction> getActionList(){if(forward)return Arrays.asList(AccessibilityAction.ACTION_SCROLL_FORWARD);
+        if(backward)return Arrays.asList(AccessibilityAction.ACTION_SCROLL_BACKWARD);return isEditable()?Arrays.asList(AccessibilityAction.ACTION_SET_TEXT):Collections.emptyList();}
     public String getClassName(){return type;}
     public boolean isEditable(){return type.equals("EditText");}
     public boolean isEnabled(){return enabled;}
@@ -54,7 +56,7 @@ public class AccessibilityNodeInfo {
     public boolean password,sensitive;
     public boolean isPassword(){return password;}
     public boolean isAccessibilityDataSensitive(){return sensitive;}
-    public boolean isScrollable(){return false;}
+    public boolean isScrollable(){return forward||backward;}
     public Object getCollectionInfo(){return null;}
     public AccessibilityNodeInfo getParent(){return parent;}
     public AccessibilityNodeInfo getChild(int i){return children.get(i);}

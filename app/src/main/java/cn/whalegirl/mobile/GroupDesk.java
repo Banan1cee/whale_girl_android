@@ -462,7 +462,7 @@ final class GroupDesk implements GroupDriver.Port {
         store.changed(e);
     }
     private Kind previousStage;
-    private int lastW,lastH,lastFocus=-1,rollbacks,cleared,unknownEcho,paired;
+    private int lastW,lastH,lastFocus=-1,rollbacks,cleared,unknownEcho,paired,lateCount,restarts;
     private Kind failure(){
         switch(errorKind){
             case "timeout":return Kind.TIMEOUT;
@@ -517,6 +517,10 @@ final class GroupDesk implements GroupDriver.Port {
         if(cleared!=driver.retracted){cleared=driver.retracted;Diagnostics.record(host,Kind.CLEARED);}
         if(unknownEcho!=driver.unconfirmed){unknownEcho=driver.unconfirmed;Diagnostics.record(host,Kind.UNKNOWN_ECHO);}
         if(paired!=driver.paired){paired=driver.paired;Diagnostics.record(host,Kind.PAIR);}
+        if(lateCount!=driver.recoveredEcho||restarts!=driver.restartedAtEnd){
+            lateCount=driver.recoveredEcho;restarts=driver.restartedAtEnd;
+            Diagnostics.record(host,Kind.RELOCATE,lateCount,restarts);
+        }
         if(next==previousStage&&focus==lastFocus)return;
         if(next==Kind.WAIT_ROWS||next==Kind.CLIPPED||next==Kind.DRAFT)
             Diagnostics.record(host,Kind.ROW_CHECK,driver.proofOld,driver.proofCurrent,driver.proofCommon,
@@ -577,7 +581,7 @@ final class GroupDesk implements GroupDriver.Port {
     private String metrics(){
         StringBuilder b=new StringBuilder("read="+readOnly+" launched="+launched+" targets="+stats.size()+
                 " scans="+scans+" visible="+visible+" lists="+peakRows+" matched="+peakNames+" editors="+edits+" errors="+failed+" phase="+driver.phase+" stay="+driver.stay+
-                " private="+queue.groups.values().stream().filter(l->!l.rule.group).count()+" reason="+driver.fault+" waiting="+driver.awaitingClear+" send="+initiated+"/"+generated+"/"+filled+"/"+submitted+"/"+apiErrors+" modelError="+errorKind+" route="+driver.notices+"/"+driver.acceptedNotices+"/"+driver.returns+"/"+driver.opens+"/"+driver.arrived+"/"+driver.verified+" entry="+(standby&&!WeChatListener.connected()?"reconnecting":standby&&linkFailures==0?"armed":lastLink)+"/"+linkFailures+" nav="+driver.links+"/"+driver.extraBacks+"/"+driver.unconfirmed+" scroll="+driver.corrected+"/"+driver.anchorLost+"/"+driver.lastOld+"/"+driver.lastCurrent+"/"+driver.lastShared+" hold="+driver.titleHolds+"/"+driver.titleRestores+"/"+driver.positionRestores+"/"+(driver.obscured>=0?1:0)+"/"+(driver.waitingPosition?1:0)+" resize="+driver.resizeWaits+"/"+driver.resizeRestores+"/"+driver.cancelledDrafts+" undo="+driver.retractAttempts+"/"+driver.retracted+"/"+driver.retractSkipped+" flow="+driver.flow+"/"+driver.lastBlock+"/"+driver.reanchored+"/"+driver.reveals+" proof="+driver.proofOld+"/"+driver.proofCurrent+"/"+driver.proofCommon+"/"+driver.proofFlags+"/"+driver.proofPart+"/"+driver.proofTotal+"/"+driver.paired+" bottom="+driver.advances+"/"+driver.restoredBottom+" card="+driver.cardBacks+"/"+driver.returnProofs+"/"+driver.navMisses+" frame="+structure);
+                " private="+queue.groups.values().stream().filter(l->!l.rule.group).count()+" reason="+driver.fault+" waiting="+driver.awaitingClear+" send="+initiated+"/"+generated+"/"+filled+"/"+submitted+"/"+apiErrors+" modelError="+errorKind+" route="+driver.notices+"/"+driver.acceptedNotices+"/"+driver.returns+"/"+driver.opens+"/"+driver.arrived+"/"+driver.verified+" entry="+(standby&&!WeChatListener.connected()?"reconnecting":standby&&linkFailures==0?"armed":lastLink)+"/"+linkFailures+" nav="+driver.links+"/"+driver.extraBacks+"/"+driver.unconfirmed+" scroll="+driver.corrected+"/"+driver.anchorLost+"/"+driver.lastOld+"/"+driver.lastCurrent+"/"+driver.lastShared+" hold="+driver.titleHolds+"/"+driver.titleRestores+"/"+driver.positionRestores+"/"+(driver.obscured>=0?1:0)+"/"+(driver.waitingPosition?1:0)+" resize="+driver.resizeWaits+"/"+driver.resizeRestores+"/"+driver.cancelledDrafts+" undo="+driver.retractAttempts+"/"+driver.retracted+"/"+driver.retractSkipped+" flow="+driver.flow+"/"+driver.lastBlock+"/"+driver.reanchored+"/"+driver.reveals+" proof="+driver.proofOld+"/"+driver.proofCurrent+"/"+driver.proofCommon+"/"+driver.proofFlags+"/"+driver.proofPart+"/"+driver.proofTotal+"/"+driver.paired+" bottom="+driver.advances+"/"+driver.restoredBottom+" resume="+driver.recoveredEcho+"/"+driver.restartedAtEnd+"/"+driver.suffixRestores+" card="+driver.cardBacks+"/"+driver.returnProofs+"/"+driver.navMisses+" frame="+structure);
         for(Stat s:stats.values())b.append(" slot=").append(s.row?1:0).append(s.clickable?1:0).append(s.preview?1:0)
             .append('/').append(s.badge).append('/').append(s.chat?1:0).append(s.proof?1:0).append(s.back?1:0)
             .append('/').append(s.peak).append('/').append(s.passed).append('/').append(s.words);

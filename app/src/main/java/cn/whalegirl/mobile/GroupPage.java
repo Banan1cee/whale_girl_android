@@ -49,6 +49,13 @@ final class GroupPage {
     private static final Pattern MEMBER_COUNT=Pattern.compile("[（(]\\s*[1-9][0-9]{0,4}\\s*[）)]");
     final Rect listArea=new Rect(),lastRow=new Rect();
     AccessibilityNodeInfo messageList;
+    // No forward action alone can also mean an incomplete tree. Only a
+    // scrollable list with a backward action positively indicates its end.
+    boolean atBottom(){
+        return messageList!=null&&messageList.isVisibleToUser()&&messageList.isEnabled()
+            &&messageList.isScrollable()&&!canAdvance()
+            &&messageList.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+    }
     boolean canAdvance(){
         return messageList!=null&&messageList.isVisibleToUser()&&messageList.isEnabled()
                 &&messageList.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
