@@ -8,7 +8,7 @@
 
 **在手机上独立运行的微信文字回复助手**
 
-[下载 0.8.0 测试版](https://github.com/whalegirl12/whale_girl_android/releases/tag/v0.8.0)　·　[首次设置](docs/TESTING.md)　·　[设备兼容](docs/COMPATIBILITY.md)　·　[常见问题](docs/HELP.md)　·　[Windows 版](https://github.com/whalegirl12/whale_girl)
+[下载 0.8.1 测试版](https://github.com/whalegirl12/whale_girl_android/releases/tag/v0.8.1)　·　[首次设置](docs/TESTING.md)　·　[设备兼容](docs/COMPATIBILITY.md)　·　[常见问题](docs/HELP.md)　·　[Windows 版](https://github.com/whalegirl12/whale_girl)
 
 </div>
 
@@ -18,18 +18,20 @@
 
 | 安装包 | 适合的设备 | 大小 |
 | --- | --- | ---: |
-| **[通用版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.0/WhaleGirl-0.8.0.apk)** | 不确定芯片架构时选这个，包含 ARM 和 x86 的 32 位、64 位库 | 39.6 MB |
-| **[ARM64 版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.0/WhaleGirl-0.8.0-arm64-v8a.apk)** | 支持 `arm64-v8a` 的安卓手机，下载体积更小 | 17.9 MB |
+| **[通用版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.1/WhaleGirl-0.8.1.apk)** | 不确定芯片架构时选这个，包含 ARM 和 x86 的 32 位、64 位库 | 39.6 MB |
+| **[ARM64 版](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.1/WhaleGirl-0.8.1-arm64-v8a.apk)** | 支持 `arm64-v8a` 的安卓手机，下载体积更小 | 17.9 MB |
 
-两个包功能、签名和七套人设相同，**任选一个**。无需加入仓库即可下载。只建议在备用设备和知情同意的会话中试用。[鲸鲸官网](https://wgirl.zyyc.cc/downloads/#android) · [文件校验值](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.0/SHA256SUMS.txt) · [版本记录](docs/CHANGELOG.md)
+两个包功能、签名和七套人设相同，**任选一个**。无需加入仓库即可下载。只建议在备用设备和知情同意的会话中试用。[鲸鲸官网](https://wgirl.zyyc.cc/downloads/#android) · [文件校验值](https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.1/SHA256SUMS.txt) · [版本记录](docs/CHANGELOG.md)
 
 已在 **OPPO Reno Ace · Android 12 · 微信 8.0.81** 上验证过同系列版本的私聊、群聊和来回切换。请保持竖屏，平板横屏暂不支持。原生鸿蒙 5 及以上暂不支持。安装前请查看[设备与系统要求](docs/COMPATIBILITY.md)。
 
+新装默认开启增强记忆，最近 60 轮，对话预算 10,000 Token。同一会话的近期问答和相关旧对话摘录可能随来信发给所选模型，增加用量。可在「设置 → 对话与回复」调整或关闭。[了解记忆设置](docs/GUIDE.md#记忆和人设)
+
 ## 安装和升级
 
-**检查更新提示「暂无正式版」**　0.7.x 和早期 0.8.0（构建 38）会跳过公开测试版。请先从上方下载一个安装包并手动覆盖安装一次。「关于」显示 0.8.0 公开测试版（39）后，检查更新就会包含后续的公开测试版。
+**检查更新提示「暂无正式版」**　0.7.x 和早期 0.8.0（构建 38）会跳过公开测试版。请先从上方下载一个安装包并手动覆盖安装一次。从 0.8.0 构建 39 起，可在「关于 → 检查更新」查找后续的公开测试版。
 
-**已经配置过鲸鲸**　保存修改、暂停回复并关闭 TalkBack，直接覆盖安装同签名的 0.8.0。打开后进入状态页。请核对服务连接和回复名单，切勿卸载或清除数据。
+**已经配置过鲸鲸**　保存修改、暂停回复并关闭 TalkBack，直接覆盖安装同签名的 0.8.1（构建 46）。请核对服务连接、记忆设置和回复名单，切勿卸载或清除数据。
 
 **首次使用**　请先保持 TalkBack 关闭，按引导完成四步。
 
@@ -58,7 +60,7 @@
 | 另一个群里有人 @ 你 | 符合规则的新通知触发切换。最多勾选五个会话，按顺序操作一个微信窗口。 |
 | 每个群想用不同风格 | 每个会话分别设置人设、主人称呼和触发方式。群聊默认仅 @，也可设为全部、关键词或暂停。 |
 | 想让鲸鲸记得前文 | 0.8.1 构建 46 新装默认开启增强记忆，最近 60 轮、10,000 Token。同一会话的近期问答会自动带入。[记忆设置](docs/GUIDE.md#记忆和人设) |
-| 长回复把输入框撑高 | 0.8.1 测试代码会先分句，再核对每一条右侧气泡。若中途有新来信或草稿变化，会停止剩余分条。 |
+| 长回复把输入框撑高 | 0.8.1 会先分句，再核对每一条右侧气泡。若中途有新来信或草稿变化，会停止剩余分条。 |
 
 ### 人设与模型
 
