@@ -53,6 +53,11 @@ public final class GroupChecks {
         final List<String> sent=new ArrayList<>();
         boolean linkAvailable;
         int fills,taps,clicks,opened,requests,confirmed;
+        int advances;
+        public boolean advance(GroupPage f,ChatRule r,String text){
+            ok(f.canAdvance()&&f.chat(r)&&f.draftEquals(text),"only scroll our own draft");
+            advances++;return true;
+        }
         public boolean reveal(AccessibilityNodeInfo node){requests++;return true;}
         public boolean openNotice(GroupQueue.Lane lane){
             if(!linkAvailable)return false;
@@ -906,6 +911,61 @@ public final class GroupChecks {
         GroupQueue.Call job=h.q.issue(h.now).get(0);
         ok(h.q.finish(job,answer,h.now),"accept complete conversation reply");
     }
+    // Regression from the Reno Ace group chat. The last row ends exactly at the
+    // visible list boundary, and exposes only a sender label when cropped.
+    static void croppedGroup(){
+        for(int mode=0;mode<12;mode++){
+            Screen s=new Screen(C.name,"旧消息");
+            for(String t:new String[]{"甲","乙","丙","丁","前一条","前一条"})s.left(t);
+            s.list.bounds.set(0,214,1080,2115);s.list.forward=true;
+            s.editor.bounds.set(149,2133,861,2251);
+            Robot h=new Robot(ALL);prepare(h,s,paragraph(100));
+            AccessibilityNodeInfo row=s.list.children.get(7),body=row.children.get(1);
+            row.bounds.set(0,1724,1080,2115);
+            row.children.get(0).bounds.set(177,1724,520,1780);
+            body.bounds.set(177,1810,560,2090);
+            h.show(s.r);ok(h.fills==1,"real group baseline");
+            boolean tall=mode==1;
+            s.editor.bounds.top=tall?1920:1975;
+            s.list.bounds.bottom=row.bounds.bottom=tall?1897:1952;
+            body.visible=false;
+            if(mode==2)s.list.forward=false;
+            if(mode==3)s.editor.name+="手动改动";
+            if(mode==4)s.title.name=B.name+" (22)";
+            if(mode==5)s.list.children.get(1).children.get(1).name="历史记录不同";
+            if(mode==6)row.bounds.top-=100;
+            if(mode==7)s.left("新消息");
+            h.stable(s.r);
+            ok(h.clicks==0,"never send from a partially visible row");
+            if(mode>=2&&mode<=7){
+                for(int i=0;i<16;i++)h.show(s.r);
+                ok(h.clicks==0&&h.advances==0,"no scroll or click on unsafe page "+mode);continue;
+            }
+            ok(h.advances==1,"one native scroll "+mode);
+            if(mode!=8){
+                s.list.forward=mode==9;
+                s.list.children.remove(0);
+                s.list.children.get(0).children.clear();
+                row.bounds.set(0,1482,1080,1881);
+                row.children.get(0).bounds.set(177,1482,520,1540);
+                body.bounds.set(177,1560,560,1870);body.visible=true;
+                if(mode==10)s.left("后来的消息");
+                if(mode==11){row.children.remove(1);row.add(text("晚饭怎么样",177,1560));}
+            }
+            h.show(s.r);ok(h.clicks==0,"need more than one post-scroll frame");
+            if(mode>=8){
+                for(int i=0;i<20;i++)h.show(s.r);
+                ok(h.clicks==0&&h.advances==1,"blocked change after scroll "+mode);continue;
+            }
+            h.show(s.r);
+            ok(h.clicks==1&&h.d.restoredBottom==1&&h.erased==0,"recovered exact group message");
+            s.editor.bounds.top=2133;s.list.bounds.bottom=2115;
+            s.echo(s.editor.name);h.show(s.r);
+            ok(h.confirmed==1,"echo after group reflow");
+            for(int i=0;i<5&&h.fills<2;i++)h.show(s.r);
+            ok(h.fills==2,"continue after echo on group row recovery");
+        }
+    }
     static void twoStableRows(){
         for(int mode=0;mode<7;mode++){
             Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
@@ -1025,7 +1085,7 @@ public final class GroupChecks {
         ok(ReplyParts.split(paragraph(50)).size()==1,"short text stays together");
     }
     public static void main(String[] args){
-        twoStableRows();segmented();
+        croppedGroup();twoStableRows();segmented();
         three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();paragraphs();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
     }
 }

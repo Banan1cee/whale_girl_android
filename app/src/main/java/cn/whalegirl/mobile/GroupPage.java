@@ -47,7 +47,12 @@ final class GroupPage {
     int textSearch,titleHits,idHits,idShown,idFound,rawToolbar,rawInvisible,ambiguousRows;
     private static final String NAME_ID=Policy.WECHAT+":id/obn",COUNT_ID=Policy.WECHAT+":id/obr";
     private static final Pattern MEMBER_COUNT=Pattern.compile("[（(]\\s*[1-9][0-9]{0,4}\\s*[）)]");
-    final Rect listArea=new Rect();
+    final Rect listArea=new Rect(),lastRow=new Rect();
+    AccessibilityNodeInfo messageList;
+    boolean canAdvance(){
+        return messageList!=null&&messageList.isVisibleToUser()&&messageList.isEnabled()
+                &&messageList.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+    }
     boolean conflicting,byContinuity;
     private final Set<String> toolbarQueries=new HashSet<>();
     private final Set<String> candidates=new LinkedHashSet<>();
@@ -89,6 +94,7 @@ final class GroupPage {
     private void collectBubbles(List<GroupQueue.Bubble> output){
         for(Row row:rows)if(!row.parts.isEmpty()&&!timeDivider(row)){
             clipped=null;clippedSignature="";
+            row.root.getBoundsInScreen(lastRow);
             GroupQueue.Bubble item=bubble(row);
             if(item==null)ambiguousRows++;
             output.add(item);
@@ -123,7 +129,7 @@ final class GroupPage {
         boolean list=shown&&row==null&&b.width()>width*.70&&b.height()>height*.24&&
                 (n.getCollectionInfo()!=null||type.endsWith("ListView")||type.endsWith("RecyclerView")||
                     n.isScrollable()&&!type.endsWith("ViewPager"));
-        if(list){lists++;listArea.set(b);}
+        if(list){lists++;messageList=n;listArea.set(b);}
         if(n.isEditable()||type.endsWith("EditText")){
             if(shown){editors++;editor=n;field.set(b);}
             return;

@@ -40,9 +40,11 @@ public class AccessibilityNodeInfo {
     public String description="";
     public String getContentDescription(){return description;}
     public static class AccessibilityAction {
+        public static final AccessibilityAction ACTION_SCROLL_FORWARD=new AccessibilityAction();
         public static final AccessibilityAction ACTION_SET_TEXT=new AccessibilityAction();
     }
-    public List<AccessibilityAction> getActionList(){return isEditable()?Arrays.asList(AccessibilityAction.ACTION_SET_TEXT):Collections.emptyList();}
+    public boolean forward;
+    public List<AccessibilityAction> getActionList(){if(forward)return Arrays.asList(AccessibilityAction.ACTION_SCROLL_FORWARD);return isEditable()?Arrays.asList(AccessibilityAction.ACTION_SET_TEXT):Collections.emptyList();}
     public String getClassName(){return type;}
     public boolean isEditable(){return type.equals("EditText");}
     public boolean isEnabled(){return enabled;}

@@ -13,6 +13,7 @@ final class GroupDriver {
         void submitted(GroupQueue.Lane lane);
         void echoed(GroupQueue.Lane lane);
         boolean reveal(AccessibilityNodeInfo lastIncoming);
+        boolean advance(GroupPage page,ChatRule rule,String draft);
     }
     enum Phase { LIST, STAY, OPEN, FILLED, VERIFY, BACK, STOP }
     final GroupQueue queue;
@@ -55,6 +56,25 @@ final class GroupDriver {
     private List<String> beforeUndo;
     int retractAttempts,retracted,retractSkipped;
     boolean triedReveal,focusGap;
+    int advances,restoredBottom;
+    private boolean triedAdvance;
+    private int oldList,oldTop,oldBottom,oldRowTop,oldRowBottom;
+    // On Reno Ace the system clips a row to the list's visible rectangle.
+    // It may still expose a nickname where the message body used to be.
+    // A shorter list can request ONE forward scroll, never authorize a send.
+    private boolean croppedEnd(GroupPage f,List<String> rows){
+        int n=previous.size();
+        if(n<1||rows.isEmpty()||triedReveal||!ourEditor(f)||!f.canAdvance()||f.buttons!=1||f.send==null
+                ||f.messageList.hashCode()!=oldList||f.listArea.top!=oldTop||f.field.top>=initialTop
+                ||f.listArea.bottom>=oldBottom||oldRowBottom<=f.listArea.bottom||oldRowBottom>oldBottom+2
+                ||Math.abs(oldBottom-f.listArea.bottom-(initialTop-f.field.top))>f.width*.06
+                ||f.lastRow.bottom<f.listArea.bottom-2||f.lastRow.bottom>f.listArea.bottom+2)return false;
+        // Reject appends, different history, and manual scrolling. The final
+        // row can be partially exposed or entirely below the raised footer.
+        boolean partial=rows.size()==n&&Math.abs(f.lastRow.top-oldRowTop)<=2;
+        boolean covered=rows.size()==n-1&&oldRowTop>=f.listArea.bottom;
+        return (partial||covered)&&previous.subList(0,n-1).equals(rows.subList(0,n-1));
+    }
     // Losing the active window is not a license to click on return. A fresh
     // pair of observations must verify this exact session's unchanged editor.
     void windowMissing(){
@@ -76,6 +96,7 @@ final class GroupDriver {
             if(flow.equals("tail"))return "核对末条来信";
             if(flow.equals("chat"))return "核对聊天窗口";
             if(flow.equals("send"))return "核对发送按钮";
+            if(flow.equals("bottom"))return "找回被遮住的消息";
             if(flow.equals("rows"))return "核对聊天记录";
             return "等排版稳定";
         }
@@ -394,6 +415,8 @@ final class GroupDriver {
         if(l.part>0&&now-l.first>GroupQueue.MAX_WAIT){l.miss("分条已过期");return;}
         if(!queue.eligible(l,f.last(),now))return;
         rememberControls(f);
+        oldList=f.messageList.hashCode();oldTop=f.listArea.top;oldBottom=f.listArea.bottom;
+        oldRowTop=f.lastRow.top;oldRowBottom=f.lastRow.bottom;triedAdvance=false;
         proofPart=l.part+1;proofTotal=l.parts.size();
         proofOld=previous.size();proofCurrent=proofCommon=proofFlags=0;
         int source=f.editor.hashCode();
@@ -480,6 +503,21 @@ final class GroupDriver {
         proofFlags=(tail!=null?1:0)|(tail!=null&&tail.left?2:0)|(queue.eligible(l,tail,now)?4:0)
             |(resized(f)?8:0)|(ourEditor(f)?16:0)|(tail!=null&&tail.control==lastControl?32:0)
             |(f.buttons==1?64:0)|(f.byContinuity?128:0);
+        boolean eligible=queue.eligible(l,tail,now);
+        if(!eligible&&!triedAdvance&&now-since>=400&&now-since<2300&&croppedEnd(f,current)
+                &&overlap(previous,current)<0){
+            triedAdvance=true;
+            waitLayout("bottom");
+            if(port.advance(f,l.rule,l.answer))advances++;
+            return;
+        }
+        // The gesture can reveal new activity. Re-check an actual bottom,
+        // original incoming/outgoing control and draft on fresh frames.
+        if(triedAdvance&&(!ourEditor(f)||f.messageList.hashCode()!=oldList||f.canAdvance()
+                ||!eligible||tail.control!=lastControl||lastControl==0)){
+            if(now-since>=3400&&ownSeen>=0&&now-ownSeen>=160){cancelUnsent(f,now);return;}
+            waitLayout("bottom");return;
+        }
         if(tail==null){
             waitLayout("tail");
             if(now-since>=(ownText.length()>120?4000:2700)&&ownSeen>=0&&now-ownSeen>=160){cancelUnsent(f,now);return;}
@@ -498,7 +536,7 @@ final class GroupDriver {
         boolean viaBottom=!endMatches&&bottomProof(f,current,current.size());
         int boundary=endMatches||viaBottom?-1:overlap(previous,current);
         boolean viaPair=!endMatches&&!viaBottom&&boundary<0&&pairProof(f,current,current.size());
-        if(!queue.eligible(l,tail,now)||!(endMatches||viaBottom||viaPair)){
+        if(!eligible||!(endMatches||viaBottom||viaPair)){
             if(boundary>=0&&boundary<current.size()){
                 // A real append is not a reflow. Never submit the old answer.
                 flow="new";abortForNew=true;
@@ -520,6 +558,7 @@ final class GroupDriver {
         if(layoutWait)resizeRestores++;
         if(viaBottom)reanchored++;
         if(viaPair)paired++;
+        if(triedAdvance)restoredBottom++;
         rememberControls(f);
         flow="none";
         previous=current;

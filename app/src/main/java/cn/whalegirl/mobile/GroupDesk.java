@@ -381,6 +381,18 @@ final class GroupDesk implements GroupDriver.Port {
         return n!=null&&mayAct()&&Policy.WECHAT.equals(String.valueOf(n.getPackageName()))&&n.isVisibleToUser()
             && n.isEnabled()&&n.isClickable()&&n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
     }
+    @Override public boolean advance(GroupPage f,ChatRule rule,String draft){
+        if(!mayAct()||driver.phase!=GroupDriver.Phase.FILLED||driver.selected==null
+                ||driver.selected.rule!=rule||f.byContinuity||!f.chat(rule)||!f.canAdvance()
+                ||f.window!=driver.stayWindow||!f.draftEquals(draft)||draft.isEmpty())return false;
+        AccessibilityNodeInfo n=f.messageList;
+        if(!n.refresh()||!f.editor.refresh()||!f.draftEquals(draft)||!mayAct()
+                ||n.getWindowId()!=f.window||!Policy.WECHAT.equals(String.valueOf(n.getPackageName()))
+                ||n.isEditable()||n.isPassword()||!f.canAdvance())return false;
+        boolean moved=n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.getId());
+        Diagnostics.record(host,Kind.BOTTOM,moved?1:0);
+        return moved;
+    }
     @Override public boolean reveal(AccessibilityNodeInfo n){
         AccessibilityNodeInfo.AccessibilityAction action=AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN;
         // The WeChat text view sometimes delegates SHOW_ON_SCREEN to its
@@ -476,7 +488,7 @@ final class GroupDesk implements GroupDriver.Port {
             if(!driver.layoutWait)return Kind.CHECK;
             if("tail".equals(driver.flow))return Kind.CLIPPED;
             if("send".equals(driver.flow))return Kind.BUTTON;
-            if("rows".equals(driver.flow))return Kind.WAIT_ROWS;
+            if("rows".equals(driver.flow)||"bottom".equals(driver.flow))return Kind.WAIT_ROWS;
             return Kind.LAYOUT;
         }
         if(driver.phase==GroupDriver.Phase.VERIFY)return Kind.CLICK;
@@ -565,7 +577,7 @@ final class GroupDesk implements GroupDriver.Port {
     private String metrics(){
         StringBuilder b=new StringBuilder("read="+readOnly+" launched="+launched+" targets="+stats.size()+
                 " scans="+scans+" visible="+visible+" lists="+peakRows+" matched="+peakNames+" editors="+edits+" errors="+failed+" phase="+driver.phase+" stay="+driver.stay+
-                " private="+queue.groups.values().stream().filter(l->!l.rule.group).count()+" reason="+driver.fault+" waiting="+driver.awaitingClear+" send="+initiated+"/"+generated+"/"+filled+"/"+submitted+"/"+apiErrors+" modelError="+errorKind+" route="+driver.notices+"/"+driver.acceptedNotices+"/"+driver.returns+"/"+driver.opens+"/"+driver.arrived+"/"+driver.verified+" entry="+(standby&&!WeChatListener.connected()?"reconnecting":standby&&linkFailures==0?"armed":lastLink)+"/"+linkFailures+" nav="+driver.links+"/"+driver.extraBacks+"/"+driver.unconfirmed+" scroll="+driver.corrected+"/"+driver.anchorLost+"/"+driver.lastOld+"/"+driver.lastCurrent+"/"+driver.lastShared+" hold="+driver.titleHolds+"/"+driver.titleRestores+"/"+driver.positionRestores+"/"+(driver.obscured>=0?1:0)+"/"+(driver.waitingPosition?1:0)+" resize="+driver.resizeWaits+"/"+driver.resizeRestores+"/"+driver.cancelledDrafts+" undo="+driver.retractAttempts+"/"+driver.retracted+"/"+driver.retractSkipped+" flow="+driver.flow+"/"+driver.lastBlock+"/"+driver.reanchored+"/"+driver.reveals+" proof="+driver.proofOld+"/"+driver.proofCurrent+"/"+driver.proofCommon+"/"+driver.proofFlags+"/"+driver.proofPart+"/"+driver.proofTotal+"/"+driver.paired+" card="+driver.cardBacks+"/"+driver.returnProofs+"/"+driver.navMisses+" frame="+structure);
+                " private="+queue.groups.values().stream().filter(l->!l.rule.group).count()+" reason="+driver.fault+" waiting="+driver.awaitingClear+" send="+initiated+"/"+generated+"/"+filled+"/"+submitted+"/"+apiErrors+" modelError="+errorKind+" route="+driver.notices+"/"+driver.acceptedNotices+"/"+driver.returns+"/"+driver.opens+"/"+driver.arrived+"/"+driver.verified+" entry="+(standby&&!WeChatListener.connected()?"reconnecting":standby&&linkFailures==0?"armed":lastLink)+"/"+linkFailures+" nav="+driver.links+"/"+driver.extraBacks+"/"+driver.unconfirmed+" scroll="+driver.corrected+"/"+driver.anchorLost+"/"+driver.lastOld+"/"+driver.lastCurrent+"/"+driver.lastShared+" hold="+driver.titleHolds+"/"+driver.titleRestores+"/"+driver.positionRestores+"/"+(driver.obscured>=0?1:0)+"/"+(driver.waitingPosition?1:0)+" resize="+driver.resizeWaits+"/"+driver.resizeRestores+"/"+driver.cancelledDrafts+" undo="+driver.retractAttempts+"/"+driver.retracted+"/"+driver.retractSkipped+" flow="+driver.flow+"/"+driver.lastBlock+"/"+driver.reanchored+"/"+driver.reveals+" proof="+driver.proofOld+"/"+driver.proofCurrent+"/"+driver.proofCommon+"/"+driver.proofFlags+"/"+driver.proofPart+"/"+driver.proofTotal+"/"+driver.paired+" bottom="+driver.advances+"/"+driver.restoredBottom+" card="+driver.cardBacks+"/"+driver.returnProofs+"/"+driver.navMisses+" frame="+structure);
         for(Stat s:stats.values())b.append(" slot=").append(s.row?1:0).append(s.clickable?1:0).append(s.preview?1:0)
             .append('/').append(s.badge).append('/').append(s.chat?1:0).append(s.proof?1:0).append(s.back?1:0)
             .append('/').append(s.peak).append('/').append(s.passed).append('/').append(s.words);
