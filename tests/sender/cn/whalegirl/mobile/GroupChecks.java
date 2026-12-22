@@ -429,8 +429,56 @@ public final class GroupChecks {
         h.show(pairList("新的","旧",1));
         ok(h.opened==1&&h.taps==0&&h.d.selected.rule==friend,"list can launch directly");
     }
-    // Simulate frames arriving unevenly. Keep the first frame of a
-    // newly visible echo separate from clearing the editor.
+    static void timedConversations(){
+        // Deterministic timing jitter. One in four runs queues a second chat
+        // at a random point during the first reply. Stale links must return
+        // to the normal list and verify the destination there.
+        Random random=new Random(43);
+        int fallback=0;
+        for(int run=0;run<160;run++){
+            Robot h=new Robot(Arrays.asList(friend,C,A));
+            Screen s=run%2==0?new Screen(C.name,"旧消息"):single();
+            String reply=paragraph(25+random.nextInt(490));
+            prepare(h,s,reply);h.linkAvailable=true;
+            List<String> parts=ReplyParts.split(reply);
+            int notifyAt=run%4==0?random.nextInt(parts.size()):-1;
+            for(int j=0;j<parts.size();j++){
+                for(int k=0;k<12&&h.clicks<=j;k++){
+                    h.show(s.r);h.now+=random.nextInt(350)-100;
+                }
+                ok(h.clicks==j+1&&h.fills==j+1&&h.confirmed==j
+                    &&s.editor.name.equals(parts.get(j))&&h.opened==0,"timed order "+run+"/"+j);
+                if(j==notifyAt)ok(h.d.signal(A.name,true,msg(A),4,h.now),"queue another chat");
+                String last=s.editor.name;
+                s.editor.name="";
+                for(int z=random.nextInt(5);z>0;z--){h.show(s.r);h.now+=random.nextInt(140);}
+                ok(h.fills==j+1&&h.confirmed==j&&h.opened==0,"wait for delayed bubble");
+                if(s.list.children.size()>6)s.list.children.remove(0);
+                s.echo(last);h.show(s.r);
+            }
+            ok(h.confirmed==parts.size()&&h.erased==0,"every part echoed "+run);
+            h.stable(s.r);
+            if(notifyAt>=0){
+                if(h.d.phase==GroupDriver.Phase.BACK&&h.d.returns==1){
+                    fallback++;h.stable(h.index(1));
+                }
+                ok(h.d.phase==GroupDriver.Phase.OPEN&&h.d.selected.rule==A&&h.opened+h.d.returns==1,
+                    "switch after final part "+run);
+                Screen other=new Screen(A.name,msg(A));h.stable(other.r);h.now+=1000;
+                List<GroupQueue.Call> next=h.q.issue(h.now);
+                ok(next.size()==1&&next.get(0).rule==A&&next.get(0).prompt.contains(msg(A)),
+                    "destination message "+run);
+            }else{
+                if(s.list.children.size()>6)s.list.children.remove(0);
+                s.left("接下来呢");s.left("还有吗");h.stable(s.r);h.now+=1050;
+                List<GroupQueue.Call> next=h.q.issue(h.now);
+                ok(next.size()==1&&next.get(0).prompt.contains("接下来呢")&&next.get(0).prompt.contains("还有吗"),
+                    "two consecutive messages after last reply "+run);
+            }
+        }
+        ok(fallback>0,"include stale notification fallback");
+    }
+    // A cleared editor is not yet an observable outgoing bubble.
     static void delayedFrames(){
         for(int run=0;run<24;run++){
             boolean group=run%2==1;
@@ -1217,7 +1265,7 @@ public final class GroupChecks {
         ok(ReplyParts.split(paragraph(50)).size()==1,"short text stays together");
     }
     public static void main(String[] args){
-        delayedFrames();lateThenBurst();fiveThenTwo();croppedGroup();twoStableRows();segmented();
+        timedConversations();delayedFrames();lateThenBurst();fiveThenTwo();croppedGroup();twoStableRows();segmented();
         three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();paragraphs();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
     }
 }
