@@ -59,16 +59,15 @@ final class GroupDriver {
     int advances,restoredBottom;
     private boolean triedAdvance,advanced;
     int suffixRestores;
-    // A raised WeChat card may still advertise SCROLL_FORWARD after the bottom
-    // has moved up. Require the complete visible suffix, including our exact
-    // previous outgoing part, with no new or unresolved rows. Never apply this
-    // to a first send, a repeated ending or an unchanged viewport.
+    // A successful scroll can leave SCROLL_FORWARD advertised. Eligibility
+    // already binds part 1 to the incoming message, and all later parts to
+    // the previous outgoing echo. Apply the same layout proof to both.
+    int scrollFlags;
     private boolean completeSuffix(GroupPage f,List<String> rows){
         int n=rows.size();
-        if(!advanced||selected.part<1||n<3||n>=previous.size()||proofCommon!=n||rows.contains("")
+        if(!advanced||n<3||n>previous.size()||proofCommon!=n||rows.contains("")
                 ||f.lastRow.top>=oldRowTop||f.lastRow.bottom>f.listArea.bottom+2
-                ||f.last()==null||f.last().left||!f.last().text.equals(selected.lastOut)
-                ||f.last().control!=lastControl||lastControl==0||!ourEditor(f))return false;
+                ||f.listArea.top!=oldTop||f.listArea.bottom>=oldBottom||f.field.top>=initialTop)return false;
         List<String> end=rows.subList(n-2,n);
         return !end.get(0).equals(end.get(1))&&unique(previous,end)&&unique(rows,end);
     }
@@ -490,7 +489,7 @@ final class GroupDriver {
         oldList=f.messageList.hashCode();oldTop=f.listArea.top;oldBottom=f.listArea.bottom;
         oldRowTop=f.lastRow.top;oldRowBottom=f.lastRow.bottom;triedAdvance=false;advanced=false;
         proofPart=l.part+1;proofTotal=l.parts.size();
-        proofOld=previous.size();proofCurrent=proofCommon=proofFlags=0;
+        proofOld=previous.size();proofCurrent=proofCommon=proofFlags=scrollFlags=0;
         int source=f.editor.hashCode();
         String id=String.valueOf(f.editor.getViewIdResourceName());
         if(!port.fill(f.editor,l.answer)){stop("微信未接受控件填字，请检查输入框");return;}
@@ -584,12 +583,22 @@ final class GroupDriver {
             if(advanced)advances++;
             return;
         }
-        // Re-read the original outgoing control and the unmodified draft.
-        boolean needsSuffix=triedAdvance&&(f.canAdvance()||f.messageList.hashCode()!=oldList);
-        if(triedAdvance&&(!ourEditor(f)||!eligible||tail.control!=lastControl||lastControl==0
-                ||needsSuffix&&!completeSuffix(f,current))){
-            if(now-since>=3400&&ownSeen>=0&&now-ownSeen>=160){cancelUnsent(f,now);return;}
-            waitLayout("bottom");return;
+        // Recheck the original message control and the unmodified draft
+        // after the scroll. Even a full suffix cannot override a new message.
+        boolean needsSuffix=false;
+        if(triedAdvance){
+            boolean forward=f.canAdvance(),changedList=f.messageList.hashCode()!=oldList;
+            needsSuffix=forward||changedList;
+            boolean original=eligible&&lastControl!=0&&tail.control==lastControl&&ourEditor(f);
+            boolean recovered=original&&(!needsSuffix||completeSuffix(f,current));
+            scrollFlags=(advanced?1:0)|(forward?2:0)|(changedList?4:0)|(original?8:0)
+                    |(f.lastRow.top<oldRowTop?16:0)|(proofCommon==current.size()?32:0)
+                    |(current.contains("")?64:0)|(recovered?128:0);
+            if(!recovered){
+                if(now-since>=3400&&ownSeen>=0&&now-ownSeen>=160){cancelUnsent(f,now);return;}
+                waitLayout("bottom");return;
+            }
+            flow="size";
         }
         if(tail==null){
             waitLayout("tail");

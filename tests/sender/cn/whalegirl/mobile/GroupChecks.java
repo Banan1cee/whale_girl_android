@@ -506,6 +506,92 @@ public final class GroupChecks {
                 &&next.get(0).prompt.contains("还有吗"),"five delayed parts then two lines "+run);
         }
     }
+    // Real Reno Ace failure: on the first part of nine, the original ten
+    // rows become eight exact matches, yet WeChat still offers a forward
+    // scroll. Keep the original row and body objects throughout the move.
+    static void firstCroppedThenNine(){
+        for(int mode=0;mode<12;mode++){
+            boolean group=mode==1;
+            Robot h=new Robot(Arrays.asList(friend,C));
+            Screen s=group?new Screen(C.name,"原记录"):single();
+            for(int i=1;i<9;i++)s.left("旧消息"+i);
+            for(int i=0;i<9;i++){
+                AccessibilityNodeInfo prior=s.list.children.get(i);
+                int y=230+160*i;
+                prior.bounds.set(0,y,1080,y+159);
+                prior.children.get(0).bounds.set(177,y,460,y+50);
+                prior.children.get(1).bounds.set(177,y+54,550,y+150);
+            }
+            s.list.bounds.set(0,214,1080,2115);s.editor.bounds.set(149,2133,861,2251);
+            h.stable(s.r);s.left("讲九句故事");
+            AccessibilityNodeInfo row=s.list.children.get(9),body=row.children.get(1);
+            row.bounds.set(0,1724,1080,2115);row.children.get(0).bounds.set(177,1724,520,1780);
+            body.bounds.set(177,1810,560,2090);
+            h.stable(s.r);h.now+=960;
+            StringBuilder all=new StringBuilder();
+            for(int i=0;i<9;i++)all.append(i).append(paragraph(39)).append("。");
+            String original=all.toString();
+            ok(h.q.finish(h.q.issue(h.now).get(0),original,h.now),"nine part plan");
+            h.show(s.r);ok(h.fills==1&&h.d.proofTotal==9,"first fill of nine");
+            s.editor.bounds.top=1920;s.list.bounds.bottom=row.bounds.bottom=1897;
+            s.list.forward=true;body.visible=false;
+            h.stable(s.r);ok(h.advances==1&&h.clicks==0,"request one scroll only");
+            s.list.children.remove(0);s.list.children.remove(0);
+            row.bounds.set(0,1482,1080,1881);row.children.get(0).bounds.set(177,1482,520,1540);
+            body.bounds.set(177,1560,560,1870);body.visible=true;
+            if(mode==2)s.editor.name+="改";
+            if(mode==3)s.title.name=C.name+" (22)";
+            if(mode==4)s.left("新来信");
+            if(mode==5){row.children.remove(1);row.add(text("讲九句故事",177,1560));}
+            if(mode==6)s.list.children.get(1).children.get(1).name="记录已变";
+            if(mode==7)row.bounds.top=1724;
+            if(mode==8)s.list.children.get(6).children.get(1).name="讲九句故事";
+            if(mode==9){s.list.children.get(1).children.get(1).name="旧消息8";
+                s.list.children.get(2).children.get(1).name="讲九句故事";}
+            if(mode==10)s.send.clickable=false;
+            if(mode==11)s.list.children.get(0).children.clear();
+            h.show(s.r);ok(h.clicks==0,"no action on first restored frame");
+            if(mode>=2){
+                for(int i=0;i<20;i++)h.show(s.r);
+                ok(h.clicks==0&&h.advances==1,"unsafe first-part recovery "+mode);continue;
+            }
+            StringBuilder sent=new StringBuilder();
+            for(int i=0;i<25&&h.clicks==0;i++)h.show(s.r);
+            ok(h.d.proofOld==10&&h.d.proofCurrent==8&&h.d.proofCommon==8&&h.d.proofFlags==127
+                    &&h.d.proofPart==1&&h.d.proofTotal==9,"10/8/8/127/1/9");
+            ok(h.clicks==1&&h.erased==0&&h.d.restoredBottom==1,
+                    "first of nine: click after bottom recovery; clicks="+h.clicks+" erased="+h.erased+" blocked="+h.d.lastBlock);
+            s.editor.bounds.top=2133;s.list.bounds.bottom=2115;s.list.forward=false;
+            for(int i=0;i<9;i++){
+                if(i>0&&group){
+                    for(int k=0;k<9&&h.fills==i;k++)h.show(s.r);
+                    AccessibilityNodeInfo out=s.list.children.get(s.list.children.size()-1);
+                    String echo=out.name;
+                    s.list.forward=true;s.editor.bounds.top=1920;
+                    s.list.bounds.bottom=out.bounds.bottom=1897;out.name="";
+                    h.stable(s.r);
+                    ok(h.advances==i+1&&h.clicks==i,"one reveal per outgoing segment "+i);
+                    out.bounds.set(600,1482,990,1881);out.name=echo;
+                }
+                for(int k=0;k<9&&h.clicks==i;k++)h.show(s.r);
+                ok(h.clicks==i+1&&h.confirmed==i,"one click per verified part "+i);
+                sent.append(s.editor.name);
+                s.editor.bounds.top=2133;s.list.bounds.bottom=2115;s.list.forward=false;
+                s.list.children.remove(0);
+                s.list.children.get(s.list.children.size()-1).bounds.set(600,1170,990,1450);
+                s.echo(s.editor.name);
+                s.list.children.get(s.list.children.size()-1).bounds.set(600,1724,990,2115);
+                h.show(s.r);
+            }
+            ok(h.confirmed==9&&h.erased==0&&h.fills==9&&sent.toString().equals(original),
+                    "nine parts verified without loss");
+            s.list.children.remove(0);s.list.children.remove(0);
+            s.left("接下来");s.left("还有呢");h.stable(s.r);h.now+=950;
+            List<GroupQueue.Call> next=h.q.issue(h.now);
+            ok(next.size()==1&&next.get(0).prompt.contains("接下来")&&next.get(0).prompt.contains("还有呢"),
+                    "continue after nine");
+        }
+    }
     static void fiveThenTwo(){
         for(int mode=0;mode<5;mode++){
             Screen s=new Screen(C.name,"旧消息");
@@ -1265,7 +1351,7 @@ public final class GroupChecks {
         ok(ReplyParts.split(paragraph(50)).size()==1,"short text stays together");
     }
     public static void main(String[] args){
-        timedConversations();delayedFrames();lateThenBurst();fiveThenTwo();croppedGroup();twoStableRows();segmented();
+        firstCroppedThenNine();timedConversations();delayedFrames();lateThenBurst();fiveThenTwo();croppedGroup();twoStableRows();segmented();
         three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();paragraphs();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
     }
 }
