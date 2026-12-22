@@ -26,7 +26,26 @@ final class GroupDriver {
     String fault="none";
     boolean awaitingClear,waitingPosition,layoutWait,waitingKeyboard;
     int initialTop,initialBottom,resizeWaits,resizeRestores,cancelledDrafts;
-    int reanchored,reveals;
+    int reanchored,reveals,paired;
+    int proofOld,proofCurrent,proofCommon,proofFlags,proofPart,proofTotal;
+    private long lastControl,priorControl;
+    private void rememberControls(GroupPage f){
+        int n=f.bubbles.size();
+        lastControl=n<1||f.last()==null?0:f.last().control;
+        priorControl=n<2||f.bubbles.get(n-2)==null?0:f.bubbles.get(n-2).control;
+    }
+    // The editor may lift several old rows. Only accept two distinct, unique
+    // consecutive signatures on their original controls and a positive title.
+    private boolean pairProof(GroupPage frame,List<String> rows,int end){
+        if(previous==null||previous.size()<2||end<2||end>rows.size()||frame.byContinuity
+                ||!frame.chat(selected.rule)||frame.window!=stayWindow||lastControl==0||priorControl==0
+                ||lastControl==priorControl)return false;
+        if(phase==Phase.FILLED&&(!ourEditor(frame)||!resized(frame)))return false;
+        List<String> pair=previous.subList(previous.size()-2,previous.size());
+        if(pair.contains("")||pair.get(0).equals(pair.get(1))||!pair.equals(rows.subList(end-2,end))
+                ||!unique(previous,pair)||!unique(rows,pair))return false;
+        return frame.bubbles.get(end-1).control==lastControl&&frame.bubbles.get(end-2).control==priorControl;
+    }
     // This claim lasts only from this session's successful fill of an empty
     // editor up to the first attempted Send. Never persist or infer ownership.
     private String ownText="",ownId="";
@@ -374,6 +393,9 @@ final class GroupDriver {
         if(switchIfWaiting(f,now))return;
         if(l.part>0&&now-l.first>GroupQueue.MAX_WAIT){l.miss("分条已过期");return;}
         if(!queue.eligible(l,f.last(),now))return;
+        rememberControls(f);
+        proofPart=l.part+1;proofTotal=l.parts.size();
+        proofOld=previous.size();proofCurrent=proofCommon=proofFlags=0;
         int source=f.editor.hashCode();
         String id=String.valueOf(f.editor.getViewIdResourceName());
         if(!port.fill(f.editor,l.answer)){stop("微信未接受控件填字，请检查输入框");return;}
@@ -454,6 +476,10 @@ final class GroupDriver {
         }
         GroupQueue.Bubble tail=f.last();
         List<String> current=snapshot(f);
+        proofCurrent=current.size();proofCommon=shared(previous,current,current.size());
+        proofFlags=(tail!=null?1:0)|(tail!=null&&tail.left?2:0)|(queue.eligible(l,tail,now)?4:0)
+            |(resized(f)?8:0)|(ourEditor(f)?16:0)|(tail!=null&&tail.control==lastControl?32:0)
+            |(f.buttons==1?64:0)|(f.byContinuity?128:0);
         if(tail==null){
             waitLayout("tail");
             if(now-since>=(ownText.length()>120?4000:2700)&&ownSeen>=0&&now-ownSeen>=160){cancelUnsent(f,now);return;}
@@ -470,8 +496,9 @@ final class GroupDriver {
         }
         boolean endMatches=sameEnd(previous,current);
         boolean viaBottom=!endMatches&&bottomProof(f,current,current.size());
-        if(!queue.eligible(l,tail,now)||!(endMatches||viaBottom)){
-            int boundary=overlap(previous,current);
+        int boundary=endMatches||viaBottom?-1:overlap(previous,current);
+        boolean viaPair=!endMatches&&!viaBottom&&boundary<0&&pairProof(f,current,current.size());
+        if(!queue.eligible(l,tail,now)||!(endMatches||viaBottom||viaPair)){
             if(boundary>=0&&boundary<current.size()){
                 // A real append is not a reflow. Never submit the old answer.
                 flow="new";abortForNew=true;
@@ -485,13 +512,15 @@ final class GroupDriver {
         if(!layoutWait&&resized(f))waitLayout("size");
         // Layout stability depends on the verified bottom and the editor, not
         // on the animation of unrelated rows at the top of the viewport.
-        List<String> anchor=current.subList(Math.max(0,current.size()-3),current.size());
+        List<String> anchor=current.subList(Math.max(0,current.size()-(viaPair?2:3)),current.size());
         if(layoutWait&&!settle(f.field.top+"/"+f.field.bottom+"/"+key(anchor),f.window,now))return;
         if(now-since<180)return;
         releaseDraft();
         if(!port.click(f.send)){stop("微信未接受点击，已暂停");return;}
         if(layoutWait)resizeRestores++;
         if(viaBottom)reanchored++;
+        if(viaPair)paired++;
+        rememberControls(f);
         flow="none";
         previous=current;
         phase(Phase.VERIFY,now);
@@ -643,6 +672,7 @@ final class GroupDriver {
                 int index=Collections.indexOfSubList(current,previous.subList(previous.size()-3,previous.size()));
                 if(index>=0&&bottomProof(f,current,index+3))from=index+3;
             }
+            if(from<0&&current.size()>=3&&pairProof(f,current,current.size()-1))from=current.size()-1;
             if(from>=0)for(int i=from;i<current.size();i++){
                 GroupQueue.Bubble b=f.bubbles.get(i);
                 if(b!=null&&!b.left&&b.text.equals(l.lastOut)){echo=i;break;}

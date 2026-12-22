@@ -30,6 +30,7 @@ final class DiagnosticEvents {
         DRAFT("草稿待检查"), ROLLBACK("尝试清理本轮草稿"), CLEARED("已确认清空本轮草稿"),
         TOO_LONG("来信超过处理上限"), BURST("连发超过处理上限"), THROTTLE("模型请求限频，等待中"),
         INPUT_SKIP("跳过非普通文字或隐私过滤"), MISSED("无法核对通知与实际来信"),
+        ROW_CHECK("核对气泡，原行/现行/相同尾行/条件/第几条/总条数"), PAIR("已通过末两条气泡复核"),
         WAIT_ROWS("等待原聊天记录恢复"), UNVERIFIED("会话类型或输入位置未通过核对"),
         REQUEST("请求模型"), ANSWER("获得回复，用时毫秒/长度档"), OBSOLETE("来信变化或任务过期"),
         HTTP("模型 HTTP 状态码"), TIMEOUT("模型请求超时"), NETWORK("模型连接失败"),

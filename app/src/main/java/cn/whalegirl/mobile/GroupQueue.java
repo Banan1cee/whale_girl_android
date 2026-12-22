@@ -20,6 +20,8 @@ final class GroupQueue {
     static final class Bubble {
         final String text,who;
         final boolean left;
+        // Two transient control IDs. No view, text hash or ID leaves this session.
+        long control;
         Bubble(String text,String who,boolean left){
             this.text=Policy.clean(text);this.who=Policy.clean(who);this.left=left;
         }

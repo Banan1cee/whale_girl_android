@@ -906,6 +906,48 @@ public final class GroupChecks {
         GroupQueue.Call job=h.q.issue(h.now).get(0);
         ok(h.q.finish(job,answer,h.now),"accept complete conversation reply");
     }
+    static void twoStableRows(){
+        for(int mode=0;mode<7;mode++){
+            Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
+            s.left("旧一");s.left("旧二");s.left("旧三");s.left("前一句");
+            prepare(h,s,paragraph(100));h.show(s.r);
+            s.editor.bounds.top=1900;s.list.bounds.bottom=1870;
+            s.list.children.get(0).children.get(1).name="裁切的行一";
+            s.list.children.get(3).children.get(1).name="裁切的行二";
+            if(mode==1)s.left("不同新消息");
+            if(mode==2)s.title.name=A.name+" (22)";
+            if(mode==3)s.editor.name+="我改了";
+            if(mode==4)s.list.children.get(4).children.get(1).name="不同的上一条";
+            if(mode==5){
+                s.list.children.remove(5);s.left("晚饭怎么样");
+            }
+            if(mode==6){
+                s.list.children.get(0).children.get(1).name="前一句";
+                s.list.children.get(1).children.get(1).name="晚饭怎么样";
+            }
+            h.show(s.r);
+            ok(h.clicks==0,"no click on first reflow");
+            s.list.children.get(3).children.get(1).name="动画换行";
+            h.show(s.r);
+            if(mode>0){
+                for(int i=0;i<20;i++)h.show(s.r);
+                ok(h.clicks==0,"reject ambiguous pair, edit, rebound row or new target "+mode);
+                continue;
+            }
+            ok(h.d.proofCommon==2&&h.clicks==1&&h.d.paired==1&&h.erased==0,"two distinct anchored rows in same private chat");
+            s.editor.bounds.top=2120;s.list.bounds.bottom=2080;
+            s.list.children.get(0).children.get(1).name="恢复行首";
+            s.list.children.get(3).children.get(1).name="恢复末行上方";
+            s.echo(s.editor.name);h.show(s.r);
+            ok(h.confirmed==1&&h.d.selected.part==1,"new right bubble after original anchor pair");
+            for(int i=0;i<2;i++){
+                for(int k=0;k<6&&h.clicks<i+2;k++)h.show(s.r);
+                ok(h.clicks==i+2,"continue only after exact echo");
+                s.echo(s.editor.name);h.show(s.r);
+            }
+            ok(h.confirmed==3&&h.fills==3&&h.erased==0,"deliver complete 100 characters after top changes");
+        }
+    }
     static void segmented(){
         for(int length:new int[]{40,80,100,120,260,501}){
             Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
@@ -983,7 +1025,7 @@ public final class GroupChecks {
         ok(ReplyParts.split(paragraph(50)).size()==1,"short text stays together");
     }
     public static void main(String[] args){
-        segmented();
+        twoStableRows();segmented();
         three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();paragraphs();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
     }
 }

@@ -32,7 +32,7 @@ Rename-Item -LiteralPath "$build\ort\jni" -NewName 'lib'
 $manifest = (Get-Content "$src\AndroidManifest.xml" -Raw).Replace('<manifest ', '<manifest package="cn.whalegirl.mobile" ')
 Set-Content "$build\AndroidManifest.xml" $manifest -Encoding utf8NoBOM
 Invoke-BuildCommand "$tools\aapt2.exe" @('compile','--dir',"$src\res",'-o',"$build\res.zip")
-Invoke-BuildCommand "$tools\aapt2.exe" @('link','-I',$android,'--manifest',"$build\AndroidManifest.xml",'--java',"$build\gen",'--min-sdk-version','28','--target-sdk-version','35','--version-code','40','--version-name','0.8.1','-A',"$src\assets",'-o',"$build\base.apk","$build\res.zip")
+Invoke-BuildCommand "$tools\aapt2.exe" @('link','-I',$android,'--manifest',"$build\AndroidManifest.xml",'--java',"$build\gen",'--min-sdk-version','28','--target-sdk-version','35','--version-code','41','--version-name','0.8.1','-A',"$src\assets",'-o',"$build\base.apk","$build\res.zip")
 $files = @(Get-ChildItem "$src\java","$build\gen" -Recurse -Filter *.java | Select-Object -ExpandProperty FullName)
 Invoke-BuildCommand 'javac' (@('-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-classpath',$ort,'-bootclasspath',"$android;$tools\core-lambda-stubs.jar",'-d',"$build\classes") + $files)
 Invoke-BuildCommand 'jar' @('cf',"$build\classes.jar",'-C',"$build\classes",'.')

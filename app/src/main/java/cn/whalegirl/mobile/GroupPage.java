@@ -408,6 +408,7 @@ final class GroupPage {
             }
             return null;
         }
+        value.control=((long)row.root.hashCode()<<32)|(body.node.hashCode()&0xffffffffL);
         return value;
     }
     String structural(){
