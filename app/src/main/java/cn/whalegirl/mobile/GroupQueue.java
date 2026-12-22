@@ -34,11 +34,21 @@ final class GroupQueue {
         long first,order,due,busyAt,lastSent,hintAt;
         int unread,delta,version,processed,posted,skipped;
         final List<String> lines=new ArrayList<>();
+        List<String> parts=Collections.emptyList();
+        int part;
+        boolean awaitingEcho;
+        String whole="";
+        boolean multi(){return parts.size()>1;}
+        boolean hasNext(){return part+1<parts.size();}
+        void discardPlan(){
+            parts=Collections.emptyList();part=0;whole="";answer="";awaitingEcho=false;
+        }
+        String progress(){return multi()?"第 "+(part+1)+"/"+parts.size()+" 条":"";}
         Call worker;
         Lane(ChatRule r){rule=r;}
         boolean pending(){return !lines.isEmpty();}
         void clear(String reason){
-            lines.clear();speaker="";worker=null;answer="";tail="";first=due=0;state=reason;version++;
+            lines.clear();speaker="";worker=null;discardPlan();tail="";first=due=0;state=reason;version++;
         }
         void miss(String reason){skipped++;dirty=false;notified=false;clear(reason);}
         void baseline(String text,int number){
@@ -151,6 +161,8 @@ final class GroupQueue {
     }
     boolean append(Lane l,List<Bubble> msgs,int from,long now){
         if(closed||from<0||from>=msgs.size())return false;
+        // Never merge the already-answered prompt into a new turn between bubbles.
+        if(l.part>0||l.awaitingEcho)l.clear("新来信，停止分条");
         ArrayList<String> accepted=new ArrayList<>();
         String speaker=l.pending()?l.speaker:null;
         for(int i=from;i<msgs.size();i++){
@@ -172,7 +184,7 @@ final class GroupQueue {
         l.lines.addAll(accepted);
         if(String.join("\n",l.lines).length()>1800){l.miss("消息过长");return true;}
         l.tail=msgs.get(msgs.size()-1).signature();l.version++;l.processed+=accepted.size();
-        l.due=now+delay;l.answer="";l.state="合并来信";
+        l.due=now+delay;l.discardPlan();l.state="合并来信";
         return true;
     }
     List<Call> issue(long now){
@@ -194,8 +206,11 @@ final class GroupQueue {
         if(closed||l==null||l.worker!=job)return false;
         l.worker=null;
         if(l.version!=job.version||!l.pending())return false;
-        if(now-l.first>MAX_WAIT||Policy.answer(answer).isEmpty()){l.miss("生成失败或过期");return false;}
-        l.answer=Policy.answer(answer);l.state="等待发送";l.order=++sequence;return true;
+        if(now-l.first>MAX_WAIT){l.miss("生成已过期");return false;}
+        List<String> plan=ReplyParts.split(answer);
+        if(plan.isEmpty()){l.miss("回复为空、过长或被过滤");return false;}
+        l.whole=Policy.conversationAnswer(answer);l.parts=plan;l.part=0;
+        l.answer=plan.get(0);l.state="等待发送"+l.progress();l.order=++sequence;return true;
     }
     Lane next(Set<String> visible){
         if(closed)return null;
@@ -208,10 +223,25 @@ final class GroupQueue {
     }
     boolean eligible(Lane l,Bubble last,long now){
         return !closed && !l.dirty && !l.answer.isEmpty() && l.pending() && now-l.first<=MAX_WAIT
-                && last!=null&&last.left&&l.tail.equals(last.signature());
+                && !l.awaitingEcho&&last!=null&&l.tail.equals(last.signature())
+                && (l.part==0?last.left:!last.left&&last.text.equals(l.lastOut)&&now>=l.due);
     }
     void posted(Lane l,long now){
-        l.lastOut=l.answer;l.lastSent=now;l.posted++;l.clear("已点击发送");
+        l.lastOut=l.answer;l.lastSent=now;l.posted++;
+        if(l.multi()){l.awaitingEcho=true;l.state="核对"+l.progress();}
+        else l.clear("已点击发送");
+    }
+    // A click alone never authorizes a second bubble. Only the driver can pass an
+    // observed right-hand echo directly following the verified previous tail.
+    void afterEcho(Lane l,Bubble echo,boolean uninterrupted,long now){
+        if(!l.awaitingEcho)return;
+        if(closed||!uninterrupted||l.dirty||now-l.first>MAX_WAIT||echo==null
+                ||echo.left||!l.lastOut.equals(echo.text)||!l.hasNext()){
+            l.clear("等待新消息");return;
+        }
+        l.awaitingEcho=false;l.tail=echo.signature();
+        l.answer=l.parts.get(++l.part);l.due=now+480;
+        l.state="准备发送"+l.progress();
     }
     void close(){
         closed=true;

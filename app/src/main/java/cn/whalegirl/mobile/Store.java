@@ -83,6 +83,9 @@ final class Store {
         }
         boolean ready() { return !sealed.isEmpty() && !model.isEmpty() && active()>0; }
         String call(String text,ChatRule rule,History history) throws Exception {
+            return call(text,rule,history,false);
+        }
+        String call(String text,ChatRule rule,History history,boolean conversation) throws Exception {
             ChatRule.Role role=roles.get(rule==null?ChatRule.DEFAULT:rule.role);
             if (role==null) throw new IllegalArgumentException("人设不可用，请重新选择");
             boolean group=rule!=null && rule.group;
@@ -96,7 +99,7 @@ final class Store {
                 pairs=frame.recent;text=frame.input;
             }
             return Model.request(url,open("key:"+url,sealed),
-                Model.payload(url,model,prompt,text,group,group?role.group:role.personal,pairs,outputTokens));
+                Model.payload(url,model,prompt,text,group,group?role.group:role.personal,pairs,outputTokens),conversation);
         }
     }
     private static SecretKey key() throws Exception {

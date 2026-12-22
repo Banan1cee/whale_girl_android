@@ -41,6 +41,7 @@ final class GroupDriver {
     void windowMissing(){
         stable="";
         if(phase==Phase.FILLED){focusGap=true;waitLayout("chat");}
+        if(phase==Phase.STAY&&selected!=null&&selected.part>0)selected.miss("窗口变化，停止分条");
     }
     int windowGrace(){
         return phase==Phase.FILLED||phase==Phase.VERIFY?3600:1100;
@@ -189,6 +190,7 @@ final class GroupDriver {
     // type and stable message sequence can resume. Never write into a draft.
     private void waitTitle(long now){
         if(obscured<0){obscured=now;titleHolds++;}
+        if(phase==Phase.STAY&&selected!=null&&selected.part>0)selected.miss("会话变化，停止分条");
         stable="";window=-1;
         if(selected.pending()&&now-obscured>=5000)selected.miss("标题变化，已取消待发");
     }
@@ -370,6 +372,7 @@ final class GroupDriver {
             return;
         }
         if(switchIfWaiting(f,now))return;
+        if(l.part>0&&now-l.first>GroupQueue.MAX_WAIT){l.miss("分条已过期");return;}
         if(!queue.eligible(l,f.last(),now))return;
         int source=f.editor.hashCode();
         String id=String.valueOf(f.editor.getViewIdResourceName());
@@ -646,7 +649,9 @@ final class GroupDriver {
             }
             if(echo>=0){
                 echoes.put(l,l.lastOut);port.echoed(l);
+                boolean uninterrupted=echo==from&&echo==current.size()-1&&f.window==stayWindow;
                 previous=current;phase(Phase.STAY,now);l.state="等待新消息";verified++;
+                queue.afterEcho(l,f.bubbles.get(echo),uninterrupted,now);
                 if(echo+1<current.size())queue.append(l,f.bubbles,echo+1,now);
                 return;
             }
@@ -655,6 +660,7 @@ final class GroupDriver {
             // A stable new baseline permits only subsequent changes to trigger.
             if(!settle(key(current),f.window,now)||now-since<2300)return;
             previous=current.isEmpty()||overlap(current,current)<0?null:current;
+            if(l.awaitingEcho)l.miss("回显未确认，停止分条");
             phase(Phase.STAY,now);l.state="回显未确认";unconfirmed++;
             return;
         }

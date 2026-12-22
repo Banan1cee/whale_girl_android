@@ -16,7 +16,7 @@ if ($LASTEXITCODE) { throw 'Test failed' }
 java -cp "$JsonJar;$OutDir" cn.whalegirl.mobile.MemoryChecks
 if ($LASTEXITCODE) { throw 'Memory checks failed' }
 $fixtures = @(Get-ChildItem "$PSScriptRoot\..\tests\sender" -Recurse -Filter '*.java' | Select-Object -ExpandProperty FullName)
-javac -encoding UTF-8 --release 8 -Xlint:-options -cp "$JsonJar;$OutDir" -d $OutDir "$src\ChatSender.java" "$src\ChatReadTest.java" "$src\GroupQueue.java" "$src\GroupPage.java" "$src\GroupDriver.java" "$src\TouchMode.java" "$src\FollowState.java" "$src\BridgeLink.java" "$src\VisualCheck.java" @fixtures
+javac -encoding UTF-8 --release 8 -Xlint:-options -cp "$JsonJar;$OutDir" -d $OutDir "$src\ChatSender.java" "$src\ChatReadTest.java" "$src\ReplyParts.java" "$src\GroupQueue.java" "$src\GroupPage.java" "$src\GroupDriver.java" "$src\TouchMode.java" "$src\FollowState.java" "$src\BridgeLink.java" "$src\VisualCheck.java" @fixtures
 if ($LASTEXITCODE) { throw 'Sender test compile failed' }
 java -cp $OutDir cn.whalegirl.mobile.SenderChecks
 if ($LASTEXITCODE) { throw 'Sender checks failed' }

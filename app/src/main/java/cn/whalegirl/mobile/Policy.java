@@ -55,10 +55,13 @@ final class Policy {
             throw new IllegalArgumentException("请填写 HTTPS 接口地址，不要附带账号、参数或密钥");
         return base.endsWith("/chat/completions") ? base : base + "/chat/completions";
     }
-    static String answer(String raw) {
+    static String answer(String raw) { return checked(raw,500); }
+    // Only the foreground, echo-verified driver may accept more than one bubble.
+    static String conversationAnswer(String raw) { return checked(raw,1200); }
+    private static String checked(String raw,int max) {
         String text = clean(raw);
         if (text.contains("<think>") || text.contains("</think>") || text.equalsIgnoreCase("null") ||
-            RISK.matcher(text).find() || text.length() > 500) return "";
+            RISK.matcher(text).find() || text.length() > max) return "";
         return text;
     }
     static boolean current(int revision, int nowRevision, long age, boolean enabled, boolean same) {

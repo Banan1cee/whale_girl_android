@@ -692,13 +692,20 @@ public final class GroupChecks {
         s.editor.name+="，我改了";h.show(s.r);s.editor.name="答复一";h.now+=8300;h.show(s.r);
         ok(h.erased==0&&h.clicks==0,"once edited the draft remains unowned even after reverting");
     }
+    // Bypass the splitter in these two legacy tests only. Even a single line can
+    // still expand the editor on very large fonts, so exercise oversized layouts.
+    static void forceOneBubble(Robot h,GroupQueue.Call job,String text){
+        ok(h.q.finish(job,text,h.now),"fixture has a validated answer");
+        GroupQueue.Lane lane=h.d.selected;
+        lane.answer=text;lane.parts=Collections.singletonList(text);
+    }
     static void longDraft(){
         String answer=String.join("，",Collections.nCopies(15,"这里是一段多行回复测试"));
         for(int variation=0;variation<7;variation++){
             Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
             s.left("很久前");s.left("旧气泡");s.left("第一件事");s.echo("第一件答复");
             h.stable(s.r);s.left("第二件事");h.stable(s.r);h.now+=910;
-            GroupQueue.Call job=h.q.issue(h.now).get(0);h.q.finish(job,answer,h.now);h.show(s.r);
+            GroupQueue.Call job=h.q.issue(h.now).get(0);forceOneBubble(h,job,answer);h.show(s.r);
             ok(h.fills==1&&s.editor.name.equals(answer),"long draft complete before resizing");
             s.editor.bounds.top=1600;s.list.bounds.bottom=1580;
             s.list.children.get(4).bounds.set(600,1070,990,1146);
@@ -749,7 +756,7 @@ public final class GroupChecks {
         for(int variation=0;variation<5;variation++){
             h=new Robot(Arrays.asList(friend,A));s=single();
             h.stable(s.r);s.left("新的来信");h.stable(s.r);h.now+=910;
-            GroupQueue.Call job=h.q.issue(h.now).get(0);h.q.finish(job,paragraph,h.now);h.show(s.r);
+            GroupQueue.Call job=h.q.issue(h.now).get(0);forceOneBubble(h,job,paragraph);h.show(s.r);
             ok(h.fills==1&&h.d.windowGrace()>1600,"short focus gap during fill");
             h.d.windowMissing();h.now+=1600;
             s.editor.bounds.top=1600;s.list.bounds.bottom=1580;
@@ -889,7 +896,94 @@ public final class GroupChecks {
         a=new Touch();t=new TouchMode(a);t.begin(0);a.enabled=false;
         ok(!t.tick(3000,true)&&!t.owns(),"timeout before activation");
     }
+    static String paragraph(int n){
+        StringBuilder b=new StringBuilder();
+        for(int i=1;i<=n;i++)b.append(i%20==0?'。':(char)('一'+i));
+        return b.toString();
+    }
+    static void prepare(Robot h,Screen s,String answer){
+        h.stable(s.r);s.left("晚饭怎么样");h.stable(s.r);h.now+=900;
+        GroupQueue.Call job=h.q.issue(h.now).get(0);
+        ok(h.q.finish(job,answer,h.now),"accept complete conversation reply");
+    }
+    static void segmented(){
+        for(int length:new int[]{40,80,100,120,260,501}){
+            Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
+            String original=paragraph(length);prepare(h,s,original);
+            StringBuilder sent=new StringBuilder();
+            int clicks=0;
+            for(int tick=0;tick<150;tick++){
+                // Model a small viewport where more than sixty characters cover
+                // the bottom text. Changing the height must never bypass checks.
+                boolean tall=s.editor.name.length()>60;
+                s.editor.bounds.top=tall?1560:2120;
+                s.list.bounds.bottom=s.editor.bounds.top-20;
+                s.list.children.get(1).children.get(1).bounds.set(177,1510,567,1660);
+                h.show(s.r);
+                if(h.clicks>clicks){
+                    ok(h.confirmed==clicks,"each click waits for prior visible echo");
+                    ok(!s.editor.name.isEmpty()&&s.editor.name.length()<=56,"small bubble");
+                    if(length<=120)ok(s.editor.name.endsWith("。"),"preserve complete sentence");
+                    sent.append(s.editor.name);
+                    s.echo(s.editor.name);clicks=h.clicks;
+                }
+            }
+            ok(sent.toString().equals(original),"lossless ordered reply "+length);
+            ok(!h.d.selected.pending()&&h.q.issue(h.now).isEmpty(),"drained multi reply");
+            ok(h.fills==h.confirmed&&h.erased==0&&h.confirmed==clicks,"no extra fills or erasures");
+            if(length<=120)ok(clicks==(length+39)/40,"expected small-screen bubble count");
+        }
+        for(int mode=0;mode<12;mode++){
+            Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
+            prepare(h,s,paragraph(100));h.stable(s.r);
+            ok(h.clicks==1&&h.confirmed==0,"only first bubble submitted");
+            String first=s.editor.name;
+            if(mode==0)s.editor.name="";
+            else if(mode==1)s.echo("不是原回复");
+            else if(mode==2){s.editor.name="";s.left(first);}
+            else if(mode==3){s.echo(first);s.left("插话");}
+            else if(mode==4){s.left("插话");s.echo(first);}
+            else if(mode==5){s.title.name="另一会话";s.echo(first);}
+            else if(mode==6){s.editor.name="手写内容";}
+            else{
+                s.echo(first);h.show(s.r);
+                if(mode==7)s.left("下一句");
+                if(mode==8)s.editor.name="新草稿";
+                if(mode==9)h.q.close();
+                if(mode==10)h.d.windowMissing();
+                if(mode==11)h.now+=GroupQueue.MAX_WAIT;
+            }
+            for(int k=0;k<46;k++)h.show(s.r);
+            ok(h.clicks==1&&h.fills==1&&h.erased==0,"never replay or continue when interrupted "+mode);
+            if(mode==6||mode==8)ok(!s.editor.name.isEmpty(),"manual draft remains");
+            List<GroupQueue.Call> work=h.q.issue(h.now);
+            if(mode==3||mode==7)ok(work.size()==1&&work.get(0).prompt.equals(mode==3?"插话":"下一句"),"only fresh prompt");
+        }
+        Robot h=new Robot(Arrays.asList(friend,A));Screen s=single();
+        prepare(h,s,paragraph(100));h.stable(s.r);
+        h.linkAvailable=true;
+        ok(h.d.signal(A.name,true,msg(A),10,h.now),"queue group while first bubble pending");
+        for(int i=0;i<3;i++){
+            if(i>0)for(int t=0;t<5&&h.clicks<=i;t++)h.show(s.r);
+            ok(h.clicks==i+1&&h.opened==0,"never cross chats during multi reply");
+            s.echo(s.editor.name);h.show(s.r);
+        }
+        h.stable(s.r);
+        ok(h.confirmed==3&&h.opened==1&&h.d.selected.rule==A,"switch after final echo only");
+        for(String emoji:new String[]{"😀","👩‍💻","👍🏽","🇨🇳","e\u0301"}){
+            String prefix=String.join("",Collections.nCopies(55,"哈"));
+            List<String> pieces=ReplyParts.split(prefix+emoji+"继续。");
+            ok(pieces.get(0).equals(prefix+emoji)&&pieces.get(1).equals("继续。"),"whole emoji cluster");
+        }
+        String first="别担心，这个问题我记得。";
+        ok(ReplyParts.split(first+paragraph(50).replace('。','你')).get(0).equals(first),"complete sentence first");
+        ok(ReplyParts.split("甲\n乙\n丙\n丁").size()==2,"limit explicit line breaks");
+        ok(ReplyParts.split(paragraph(100)+"验证码").isEmpty(),"validate full answer before splitting");
+        ok(ReplyParts.split(paragraph(1201)).isEmpty(),"no partial delivery on overflow");
+        ok(ReplyParts.split(paragraph(50)).size()==1,"short text stays together");
+    }
     public static void main(String[] args){
+        segmented();
         three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();paragraphs();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
     }
 }

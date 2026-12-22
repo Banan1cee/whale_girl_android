@@ -205,6 +205,13 @@ public class HostChecks {
         check(m.getJSONObject(2).getString("role").equals("assistant"),"assistant");
         check(m.getJSONObject(3).getString("content").equals("测试消息"),"incoming body");
         check(!request.has("apiKey"),"no key in body");
+        String longText=String.join("",Collections.nCopies(110,"一段文字。"));
+        JSONObject response=new JSONObject().put("message",new JSONObject().put("content",longText)).put("finish_reason","stop");
+        JSONObject reply=new JSONObject().put("choices",new JSONArray().put(response));
+        check(Model.decode(reply.toString(),true).equals(longText),"complete long conversation answer");
+        rejects(()->Model.decode(reply.toString()),"legacy single send still limited");
+        response.put("finish_reason","length");
+        rejects(()->Model.decode(reply.toString(),true),"never split incomplete output");
         rejects(() -> Model.decode("{}"),"malformed response");
         rejects(() -> Model.decode("{\"choices\":[{\"message\":{\"content\":\"ok\"},\"finish_reason\":\"length\"}]}"),"truncated response");
         for (String raw:new String[]{" ","<think>推理</think>","null","验证码 123456",new String(new char[501]).replace('\0','a')})
@@ -281,7 +288,7 @@ public class HostChecks {
         check(Release.select("[]")==null,"no releases yet");
         check("https://wgirl.zyyc.cc/".equals(Release.SITE),"official website");
         check("whalegirl12/whale_girl_android".equals(Release.REPO),"independent Android repository");
-        check("0.8.0".equals(Release.VERSION)&&Release.compare("0.7.4",Release.VERSION)<0,"upgrade from 0.7.x");
+        check("0.8.1".equals(Release.VERSION)&&Release.compare("0.8.0",Release.VERSION)<0,"upgrade from 0.7.x");
         String name="WhaleGirl-"+Release.VERSION+".apk";
         v.put("assets",new JSONArray().put(new JSONObject().put("name",name).put("browser_download_url",Release.PAGE+"/download/android-test/"+name)));
         check(Release.VERSION.equals(Release.select(new JSONArray().put(v).toString()).version),"recognize universal artifact");

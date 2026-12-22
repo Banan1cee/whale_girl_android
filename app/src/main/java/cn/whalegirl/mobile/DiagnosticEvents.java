@@ -36,6 +36,7 @@ final class DiagnosticEvents {
         FORMAT("模型响应格式异常"), KEY("模型配置异常"), OUTPUT("模型输出不完整或被过滤"),
         FILL("已填字，长度档"), CHECK("核对完整草稿"), LAYOUT("输入框重新排版"),
         CLIPPED("末条来信被遮挡"), BUTTON("等待发送按钮"), RECOVER("恢复原消息位置"),
+        PARTS("长回复分条总数"), PART("分条点击，当前条/总条数"),
         CLICK("已尝试点击发送"), ECHO("微信本机已回显"), UNKNOWN_ECHO("回显未确认"),
         FRAME("列表数/标题数/可辨气泡数/输入框数/输入框高/输入焦点/发送按钮数"),
         POSITION("原气泡行数/当前行数/相同尾行数"),

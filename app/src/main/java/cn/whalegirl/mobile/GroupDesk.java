@@ -316,8 +316,8 @@ final class GroupDesk implements GroupDriver.Port {
                 if(driver.stay&&driver.selected!=null)hint=driver.selected.state;
                 if(driver.phase==GroupDriver.Phase.BACK)hint=driver.unwindTo==null?"返回找新消息":"收起聊天卡片";
                 if(driver.phase==GroupDriver.Phase.OPEN)hint="核对目标会话";
-                if(driver.phase==GroupDriver.Phase.FILLED)hint="核对输入框";
-                if(driver.phase==GroupDriver.Phase.VERIFY)hint="核对回显";
+                if(driver.phase==GroupDriver.Phase.FILLED)hint="核对输入框"+driver.selected.progress();
+                if(driver.phase==GroupDriver.Phase.VERIFY)hint="核对回显"+driver.selected.progress();
                 if(!driver.waiting().isEmpty())hint=driver.waiting();
             }
             trace(f);
@@ -339,7 +339,7 @@ final class GroupDesk implements GroupDriver.Port {
         workers.execute(() -> {
             if(cancelled||Thread.currentThread().isInterrupted()||store.revision!=rev||config.resting())return;
             String reply="",message="";
-            try{reply=config.call(call.prompt,call.rule,history);}catch(Exception e){message=Model.error(e);}
+            try{reply=config.call(call.prompt,call.rule,history,true);}catch(Exception e){message=Model.error(e);}
             if(cancelled)return;
             final String answer=reply,problem=message;
             ui.post(() -> {
@@ -356,7 +356,8 @@ final class GroupDesk implements GroupDriver.Port {
                 else if(!lane.answer.isEmpty()){
                     generated++;
                     Diagnostics.record(host,Kind.ANSWER,(int)Math.min(999999,SystemClock.elapsedRealtime()-requestedAt),
-                            DiagnosticEvents.lengthBand(lane.answer.length()));
+                            DiagnosticEvents.lengthBand(lane.whole.length()));
+                    if(lane.multi())Diagnostics.record(host,Kind.PARTS,lane.parts.size());
                 }else if(problem.matches("^模型返回 HTTP [1-5][0-9]{2}.*")){
                     int offset="模型返回 HTTP ".length();
                     Diagnostics.record(host,Kind.HTTP,Integer.parseInt(problem.substring(offset,offset+3)));
@@ -425,13 +426,25 @@ final class GroupDesk implements GroupDriver.Port {
         Store.Entry e=new Store.Entry(l.rule.name,String.join("\n",l.lines),l.answer,l.rule.group,"微信桥接 · 已点击发送，送达未知");
         e.token=store.config.historyKey(l.rule);e.roleName=store.roles.get(l.rule.role).title;e.submitted=true;
         e.waitForEcho=true;pendingEcho=e;pendingSpeaker=l.speaker;
-        store.add(e);WeChatListener.recordSent(e);
+        // Multi-part replies become one history turn only after all echoes.
+        if(!l.multi())store.add(e);
+        else Diagnostics.record(host,Kind.PART,l.part+1,l.parts.size());
+        WeChatListener.recordSent(e);
     }
     @Override public void echoed(GroupQueue.Lane l){
         Store.Entry e=pendingEcho;pendingEcho=null;
         if(e==null||!valid()||!l.lastOut.equals(e.output)||!l.rule.name.equals(e.chat)
                 ||!store.config.historyKey(l.rule).equals(e.token))return;
         Diagnostics.record(host,Kind.ECHO);
+        if(l.multi()){
+            if(l.hasNext())return;
+            Store.Entry combined=new Store.Entry(e.chat,e.input,l.whole,e.group,
+                    "微信桥接 · "+l.parts.size()+" 条均已见本机回显");
+            combined.token=e.token;combined.roleName=e.roleName;
+            combined.submitted=true;combined.waitForEcho=true;
+            store.remember(combined,pendingSpeaker);pendingSpeaker="";
+            store.add(combined);return;
+        }
         e.note="微信桥接 · 已见本机回显";
         store.remember(e,pendingSpeaker);pendingSpeaker="";
         store.changed(e);

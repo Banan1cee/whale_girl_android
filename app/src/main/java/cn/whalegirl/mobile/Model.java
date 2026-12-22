@@ -35,17 +35,22 @@ final class Model {
         Providers.configure(base,model,body);
         return body.toString().getBytes(StandardCharsets.UTF_8);
     }
-    static String decode(String json) throws JSONException, IOException {
+    static String decode(String json) throws JSONException, IOException {return decode(json,false);}
+    static String decode(String json,boolean conversation) throws JSONException, IOException {
         JSONObject choice = new JSONObject(json).getJSONArray("choices").getJSONObject(0);
         String reason = choice.optString("finish_reason","");
         if (!reason.isEmpty() && !"stop".equals(reason)) throw new IOException("模型未完整生成，已拦截");
         Object value = choice.getJSONObject("message").opt("content");
-        String reply = value instanceof String ? Policy.answer((String)value) : "";
+        String raw=value instanceof String?(String)value:"";
+        String reply=conversation?Policy.conversationAnswer(raw):Policy.answer(raw);
         if (reply.isEmpty()) throw new IOException("回复为空、过长或包含敏感内容");
         return reply;
     }
     static String request(String base, String key, byte[] request) throws Exception {
-        return decode(exchange(Policy.endpoint(base),key,request));
+        return request(base,key,request,false);
+    }
+    static String request(String base,String key,byte[] request,boolean conversation) throws Exception {
+        return decode(exchange(Policy.endpoint(base),key,request),conversation);
     }
     static List<String> catalog(String base,String key) throws Exception {
         return Providers.parse(exchange(Providers.catalog(base),key,null));

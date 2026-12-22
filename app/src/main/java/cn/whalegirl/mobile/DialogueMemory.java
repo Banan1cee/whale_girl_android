@@ -15,7 +15,7 @@ final class DialogueMemory {
         Turn(long at,String in,String out,String who){time=at;input=in;output=out;speaker=who;}
         boolean usable(long now){
             return time>0&&now>=time&&now-time<TTL&&!Policy.content(input).isEmpty()
-                &&!Policy.answer(output).isEmpty()&&speaker.length()<=128
+                &&!Policy.conversationAnswer(output).isEmpty()&&speaker.length()<=128
                 &&(speaker.isEmpty()||!Policy.content(speaker).isEmpty());
         }
     }

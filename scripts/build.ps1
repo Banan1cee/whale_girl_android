@@ -32,7 +32,7 @@ Rename-Item -LiteralPath "$build\ort\jni" -NewName 'lib'
 $manifest = (Get-Content "$src\AndroidManifest.xml" -Raw).Replace('<manifest ', '<manifest package="cn.whalegirl.mobile" ')
 Set-Content "$build\AndroidManifest.xml" $manifest -Encoding utf8NoBOM
 Invoke-BuildCommand "$tools\aapt2.exe" @('compile','--dir',"$src\res",'-o',"$build\res.zip")
-Invoke-BuildCommand "$tools\aapt2.exe" @('link','-I',$android,'--manifest',"$build\AndroidManifest.xml",'--java',"$build\gen",'--min-sdk-version','28','--target-sdk-version','35','--version-code','39','--version-name','0.8.0','-A',"$src\assets",'-o',"$build\base.apk","$build\res.zip")
+Invoke-BuildCommand "$tools\aapt2.exe" @('link','-I',$android,'--manifest',"$build\AndroidManifest.xml",'--java',"$build\gen",'--min-sdk-version','28','--target-sdk-version','35','--version-code','40','--version-name','0.8.1','-A',"$src\assets",'-o',"$build\base.apk","$build\res.zip")
 $files = @(Get-ChildItem "$src\java","$build\gen" -Recurse -Filter *.java | Select-Object -ExpandProperty FullName)
 Invoke-BuildCommand 'javac' (@('-encoding','UTF-8','-source','8','-target','8','-Xlint:-options','-classpath',$ort,'-bootclasspath',"$android;$tools\core-lambda-stubs.jar",'-d',"$build\classes") + $files)
 Invoke-BuildCommand 'jar' @('cf',"$build\classes.jar",'-C',"$build\classes",'.')
@@ -44,7 +44,7 @@ $ks = Join-Path $OutDir 'debug.keystore'
 if (!(Test-Path $ks)) {
     Invoke-BuildCommand 'keytool' @('-genkeypair','-keystore',$ks,'-storepass','android','-keypass','android','-alias','androiddebugkey','-keyalg','RSA','-keysize','2048','-validity','10000','-dname','CN=Android Debug,O=Android,C=US')
 }
-$fileName = if ($Abi -eq 'all') { 'WhaleGirl-0.8.0.apk' } else { 'WhaleGirl-0.8.0-arm64-v8a.apk' }
+$fileName = if ($Abi -eq 'all') { 'WhaleGirl-0.8.1.apk' } else { 'WhaleGirl-0.8.1-arm64-v8a.apk' }
 $apk = Join-Path $OutDir $fileName
 Invoke-BuildCommand 'java' @('-jar',"$tools\lib\apksigner.jar",'sign','--ks',$ks,'--ks-pass','pass:android','--v4-signing-enabled','false','--out',$apk,"$build\aligned.apk")
 Invoke-BuildCommand 'java' @('-jar',"$tools\lib\apksigner.jar",'verify','--verbose',$apk)

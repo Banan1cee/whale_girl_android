@@ -1043,7 +1043,7 @@ public final class MainActivity extends LibraryUi {
         TextView note=hint(detail,"对话预算按本轮来信和历史估算，优先保留最近的完整问答。人设和生成上限另计。");
         append(detail,button("生成上限   ·   "+output[0]+" Token",false,v->numberChoice((TextView)v,"生成上限",
                 new int[]{256,512,768,1024},output," Token")),10);
-        hint(detail,"生成上限控制模型输出。人设字数建议和自动发送的 500 字限制仍然生效。");
+        hint(detail,"TalkBack 联动会把长回复按句分条，逐条核对。超过 1200 个字符或 24 条的回复会跳过。");
         append(detail,button("清除单个会话的记忆",false,v->forgetConversation()),8);
         advanced.setOnClickListener(v->{
             boolean open=detail.getVisibility()!=View.VISIBLE;
