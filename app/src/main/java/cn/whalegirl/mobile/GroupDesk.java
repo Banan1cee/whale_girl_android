@@ -124,7 +124,7 @@ final class GroupDesk implements GroupDriver.Port {
     static boolean active(){return running!=null;}
     static boolean real(){return running!=null&&!running.readOnly;}
     static long elapsed(){return active()?SystemClock.elapsedRealtime()-running.created:0L;}
-    private int initiated,generated,filled,submitted,apiErrors;
+    private int initiated,generated,filled,submitted,apiErrors,recentIncluded;
     private String errorKind="none";
     private String hint="",structure="0";
     private boolean canWrite,hasTitle;
@@ -346,6 +346,10 @@ final class GroupDesk implements GroupDriver.Port {
                 if(!valid())return;
                 GroupQueue.Lane lane=queue.groups.get(call.rule.name);
                 boolean current=lane.worker==call&&lane.version==call.version;
+                if(current){
+                    recentIncluded=history.included;
+                    Diagnostics.record(host,Kind.CONTEXT,recentIncluded);
+                }
                 queue.finish(call,answer,SystemClock.elapsedRealtime());
                 if(current&&!problem.isEmpty()){
                     lane.state=problem;apiErrors++;
@@ -453,11 +457,11 @@ final class GroupDesk implements GroupDriver.Port {
             Store.Entry combined=new Store.Entry(e.chat,e.input,l.whole,e.group,
                     "微信桥接 · "+l.parts.size()+" 条均已见本机回显");
             combined.token=e.token;combined.roleName=e.roleName;
-            combined.submitted=true;combined.waitForEcho=true;
+            combined.submitted=true;combined.waitForEcho=true;combined.echoed=true;
             store.remember(combined,pendingSpeaker);pendingSpeaker="";
             store.add(combined);return;
         }
-        e.note="微信桥接 · 已见本机回显";
+        e.echoed=true;e.note="微信桥接 · 已见本机回显";
         store.remember(e,pendingSpeaker);pendingSpeaker="";
         store.changed(e);
     }
@@ -586,7 +590,7 @@ final class GroupDesk implements GroupDriver.Port {
     private String metrics(){
         StringBuilder b=new StringBuilder("read="+readOnly+" launched="+launched+" targets="+stats.size()+
                 " scans="+scans+" visible="+visible+" lists="+peakRows+" matched="+peakNames+" editors="+edits+" errors="+failed+" phase="+driver.phase+" stay="+driver.stay+
-                " private="+queue.groups.values().stream().filter(l->!l.rule.group).count()+" reason="+driver.fault+" waiting="+driver.awaitingClear+" send="+initiated+"/"+generated+"/"+filled+"/"+submitted+"/"+apiErrors+" modelError="+errorKind+" route="+driver.notices+"/"+driver.acceptedNotices+"/"+driver.returns+"/"+driver.opens+"/"+driver.arrived+"/"+driver.verified+" entry="+(standby&&!WeChatListener.connected()?"reconnecting":standby&&linkFailures==0?"armed":lastLink)+"/"+linkFailures+" nav="+driver.links+"/"+driver.extraBacks+"/"+driver.unconfirmed+" scroll="+driver.corrected+"/"+driver.anchorLost+"/"+driver.lastOld+"/"+driver.lastCurrent+"/"+driver.lastShared+" hold="+driver.titleHolds+"/"+driver.titleRestores+"/"+driver.positionRestores+"/"+(driver.obscured>=0?1:0)+"/"+(driver.waitingPosition?1:0)+" resize="+driver.resizeWaits+"/"+driver.resizeRestores+"/"+driver.cancelledDrafts+" undo="+driver.retractAttempts+"/"+driver.retracted+"/"+driver.retractSkipped+" flow="+driver.flow+"/"+driver.lastBlock+"/"+driver.reanchored+"/"+driver.reveals+" proof="+driver.proofOld+"/"+driver.proofCurrent+"/"+driver.proofCommon+"/"+driver.proofFlags+"/"+driver.proofPart+"/"+driver.proofTotal+"/"+driver.paired+" bottom="+driver.advances+"/"+driver.restoredBottom+" resume="+driver.recoveredEcho+"/"+driver.restartedAtEnd+"/"+driver.suffixRestores+" alignment="+driver.scrollFlags+" card="+driver.cardBacks+"/"+driver.returnProofs+"/"+driver.navMisses+" frame="+structure);
+                " private="+queue.groups.values().stream().filter(l->!l.rule.group).count()+" reason="+driver.fault+" waiting="+driver.awaitingClear+" send="+initiated+"/"+generated+"/"+filled+"/"+submitted+"/"+apiErrors+" recentIncluded="+recentIncluded+" modelError="+errorKind+" route="+driver.notices+"/"+driver.acceptedNotices+"/"+driver.returns+"/"+driver.opens+"/"+driver.arrived+"/"+driver.verified+" entry="+(standby&&!WeChatListener.connected()?"reconnecting":standby&&linkFailures==0?"armed":lastLink)+"/"+linkFailures+" nav="+driver.links+"/"+driver.extraBacks+"/"+driver.unconfirmed+" scroll="+driver.corrected+"/"+driver.anchorLost+"/"+driver.lastOld+"/"+driver.lastCurrent+"/"+driver.lastShared+" hold="+driver.titleHolds+"/"+driver.titleRestores+"/"+driver.positionRestores+"/"+(driver.obscured>=0?1:0)+"/"+(driver.waitingPosition?1:0)+" resize="+driver.resizeWaits+"/"+driver.resizeRestores+"/"+driver.cancelledDrafts+" undo="+driver.retractAttempts+"/"+driver.retracted+"/"+driver.retractSkipped+" flow="+driver.flow+"/"+driver.lastBlock+"/"+driver.reanchored+"/"+driver.reveals+" proof="+driver.proofOld+"/"+driver.proofCurrent+"/"+driver.proofCommon+"/"+driver.proofFlags+"/"+driver.proofPart+"/"+driver.proofTotal+"/"+driver.paired+" bottom="+driver.advances+"/"+driver.restoredBottom+" resume="+driver.recoveredEcho+"/"+driver.restartedAtEnd+"/"+driver.suffixRestores+" alignment="+driver.scrollFlags+" card="+driver.cardBacks+"/"+driver.returnProofs+"/"+driver.navMisses+" frame="+structure);
         for(Stat s:stats.values())b.append(" slot=").append(s.row?1:0).append(s.clickable?1:0).append(s.preview?1:0)
             .append('/').append(s.badge).append('/').append(s.chat?1:0).append(s.proof?1:0).append(s.back?1:0)
             .append('/').append(s.peak).append('/').append(s.passed).append('/').append(s.words);

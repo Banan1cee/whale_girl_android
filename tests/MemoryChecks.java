@@ -83,6 +83,51 @@ public final class MemoryChecks {
         public void write(String key,String text){data.put(key,text);}
         public void remove(String key){data.remove(key);}
     }
+    static void upgradeAndImport() throws Exception {
+        ok(DialogueMemory.needsEnhancedDefault(false,false,false),"new or old implicit off");
+        ok(!DialogueMemory.needsEnhancedDefault(true,false,false),"explicit off stays off");
+        ok(!DialogueMemory.needsEnhancedDefault(false,true,false),"legacy short stays short");
+        ok(!DialogueMemory.needsEnhancedDefault(false,false,true),"legacy options preserved");
+        ok(!DialogueMemory.needsEnhancedDefault(true,true,true),"do not rewrite enhanced settings");
+        ok(DialogueMemory.legacyEcho("微信桥接 · 已见本机回显"),"legacy single reply");
+        ok(DialogueMemory.legacyEcho("微信桥接 · 8 条均已见本机回显"),"legacy story");
+        ok(!DialogueMemory.legacyEcho("微信桥接 · 已点击发送，送达未知"),"unconfirmed click");
+        ok(!DialogueMemory.legacyEcho("微信桥接 · 25 条均已见本机回显"),"invalid reply count");
+        ok(DialogueMemory.matchesImport(group,"g","g",group.name,true,true,true,now-10,now),"same card");
+        ok(!DialogueMemory.matchesImport(group,"g","x",group.name,true,true,true,now,now),"previous persona");
+        ok(!DialogueMemory.matchesImport(group,"g","g","别的测试群",true,true,true,now,now),"different card");
+        ok(!DialogueMemory.matchesImport(group,"g","g",group.name,false,true,true,now,now),"private chat");
+        ok(!DialogueMemory.matchesImport(group,"g","g",group.name,true,true,false,now,now),"no echo");
+        ok(!DialogueMemory.matchesImport(group,"g","g",group.name,true,false,true,now,now),"draft excluded");
+        ok(!DialogueMemory.matchesImport(group,"g","g",group.name,true,true,true,now-DialogueMemory.DAY,now),"expired");
+        ok(DialogueMemory.budget(20000)==20000&&DialogueMemory.budget(30000)==20000,"20k budget");
+        Fake disk=new Fake();
+        ExecutorService worker=Executors.newSingleThreadExecutor();
+        try{
+            MemoryJournal service=new MemoryJournal(disk,worker);
+            String story=repeat("小海獭把玻璃擦亮后放入木匣。",42)+"它藏在月光桥的第三块木板下面。";
+            DialogueMemory.Turn first=new DialogueMemory.Turn(now-12000,"讲个故事",story,"");
+            DialogueMemory.Turn last=new DialogueMemory.Turn(now-5000,"下次再讲","好","小甲");
+            service.append("g",last,now);
+            List<DialogueMemory.Turn> batch=Arrays.asList(new DialogueMemory.Turn(last.time,last.input,last.output,""),
+                    first,first,old(2,"过期","不要带入"));
+            ok(service.importRecent("g",batch,now).get()==1,"import only missing records");
+            ok(service.importRecent("g",batch,now).get()==0,"idempotent");
+            List<DialogueMemory.Turn> records=service.read("g",now).get();
+            ok(records.size()==2&&story.equals(records.get(0).output)&&records.get(1).speaker.equals("小甲"),
+                "chronological and preserve known speaker");
+            ok(service.read("other",now).get().isEmpty(),"never cross conversation");
+            DialogueMemory.Frame frame=DialogueMemory.select(records,group,"小甲","刚才藏在哪里",60,5500,now);
+            JSONObject payload=new JSONObject(new String(Model.payload(Providers.GLM.base,"test","角色",frame.input,true,
+                    120,frame.recent),StandardCharsets.UTF_8));
+            JSONArray messages=payload.getJSONArray("messages");
+            ok(messages.length()==6&&story.equals(messages.getJSONObject(2).getString("content"))
+                &&"assistant".equals(messages.getJSONObject(2).getString("role")),"full prior story in next request");
+            disk.data.put("bad","broken");
+            ok(service.importRecent("bad",batch,now).get()==-1&&disk.data.get("bad").equals("broken"),
+                "import never overwrites unreadable data");
+        }finally{worker.shutdownNow();}
+    }
     static void persistence() throws Exception {
         Fake disk=new Fake();
         ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -108,7 +153,7 @@ public final class MemoryChecks {
         }finally{worker.shutdownNow();}
     }
     public static void main(String[] args) throws Exception {
-        privateContext();isolation();persistence();
+        privateContext();isolation();persistence();upgradeAndImport();
         System.out.println("PASS: "+n+" memory checks");
     }
 }

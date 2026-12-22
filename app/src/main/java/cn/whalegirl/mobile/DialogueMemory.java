@@ -9,6 +9,20 @@ import org.json.*;
 final class DialogueMemory {
     static final int DEFAULT=5500, MAX_PAIRS=1000, MAX_CHARS=240000;
     static final long DAY=86400000L, TTL=90*DAY;
+    // In 0.8.0/1 the model form also wrote memory=false on first setup.
+    // Saving a memory mode explicitly writes deepMemory (including false).
+    static boolean needsEnhancedDefault(boolean modeSaved,boolean legacyOn,boolean legacyRounds){
+        return !modeSaved&&!legacyOn&&!legacyRounds;
+    }
+    static boolean legacyEcho(String note){
+        return "微信桥接 · 已见本机回显".equals(note)
+                ||note.matches("微信桥接 · (?:[2-9]|1[0-9]|2[0-4]) 条均已见本机回显");
+    }
+    static boolean matchesImport(ChatRule r,String expected,String key,String chat,boolean group,
+                                 boolean submitted,boolean echoed,long time,long now){
+        return submitted&&echoed&&!expected.isEmpty()&&expected.equals(key)
+                &&r.name.equals(chat)&&r.group==group&&time>0&&time<=now&&now-time<DAY;
+    }
     static final class Turn {
         final long time;
         final String input,output,speaker;

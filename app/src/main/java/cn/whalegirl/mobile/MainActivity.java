@@ -74,7 +74,7 @@ public final class MainActivity extends LibraryUi {
         SharedPreferences setup=setupPrefs();
         if(SetupPlan.keepHome(setup.contains("stage"),!store.config.sealed.isEmpty(),
                 !store.config.rules.isEmpty(),!store.customRoles.isEmpty())){
-            // Returning users go straight to the console. Leave their model, cards and consent untouched.
+            // Returning users go straight to the console. Model and cards are preserved.
             setup.edit().putInt("stage",SetupPlan.DONE).putBoolean("finishedV2",true)
                     .putBoolean(SEEN_TIP,true).apply();
         }
@@ -326,7 +326,8 @@ public final class MainActivity extends LibraryUi {
         String text=String.join("\n",names)+(targets.equals(original)?"":"\n仅保留这张私聊的勾选，群卡不删除。")+
             "\n\n开启 TalkBack 就自动回复，关闭就停止。此选择会记住，可在状态页取消。"+usage+
             "\n\n命中的来信、可见发言人、人设、适用的主人称呼"+store.config.memoryNotice()+
-            "会发给 "+java.net.URI.create(store.config.url).getHost()+"，可能计费并以你的微信实际发送。请只用于知情同意且名称唯一的会话。";
+            "会发给 "+java.net.URI.create(store.config.url).getHost()+"，可能计费并以你的微信实际发送。请只用于知情同意且名称唯一的会话。"
+            +(store.config.deep?"\n\n增强记忆已开。每个会话的问答在本机加密保存最长 90 天，携带历史会增加模型用量。可在设置中调整或关闭。":"");
         AlertDialog review=new AlertDialog.Builder(this).setTitle(targets.size()==1&&!targets.get(0).group?"只自动回复这个私聊？":"开启自动回复？")
             .setMessage(text).setNegativeButton("取消",null).setPositiveButton("确认并启用",(d,i)->{
                 if(!SetupDevice.read(this).canReview()
@@ -1005,6 +1006,45 @@ public final class MainActivity extends LibraryUi {
             current[0]=values[i];label.setText(title+"   ·   "+labels[i]);dialog.dismiss();
         }).setNegativeButton("取消",null).show();
     }
+    private void importConversation(){
+        if(busy()){toast("请先暂停助手，再带入对话");return;}
+        if(!store.config.deep){toast("请先保存增强记忆设置");return;}
+        List<ChatRule> choices=new ArrayList<>();
+        List<String> labels=new ArrayList<>();
+        for(ChatRule r:store.config.rules.values()){
+            int count=store.recentForImport(r).size();
+            if(count==0)continue;
+            choices.add(r);
+            labels.add((r.group?"群聊 · ":"私聊 · ")+r.name+"　"+count+" 轮");
+        }
+        if(choices.isEmpty()){toast("24 小时内没有可带入的已确认回复");return;}
+        options("选择一个会话",labels,null,"",i->{
+            ChatRule rule=choices.get(i);
+            List<DialogueMemory.Turn> turns=store.recentForImport(rule);
+            if(turns.isEmpty()||busy()){toast("记录或运行状态已变化，请重新选择");return;}
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("带入「"+rule.name+"」的近期对话？")
+                    .setMessage("只处理鲸鲸在过去 24 小时保存的 "+turns.size()+" 轮已确认问答，自动跳过重复项。"
+                        +"不会读取微信历史，也不会立即调用模型或发消息。\n\n"
+                        +"内容在本机加密保留最长 90 天。以后回复此会话时，历史可能发给所选模型并增加费用。")
+                    .setNegativeButton("取消",null).setPositiveButton("确认带入",(d,w)->{
+                        if(busy()){toast("请先暂停助手");return;}
+                        final java.util.concurrent.Future<Integer> job;
+                        try{job=store.importRecent(rule,turns);}
+                        catch(IllegalArgumentException ex){toast(ex.getMessage());return;}
+                        new Thread(()->{
+                            int result;
+                            try{result=job.get();}catch(Exception e){result=-1;}
+                            final int count=result;
+                            main.post(()->{
+                                if(isFinishing()||isDestroyed())return;
+                                toast(count<0?"带入失败，请检查本机记忆存储":count==0?"已核对，没有新增问答":"已带入 "+count+" 轮问答");
+                            });
+                        },"whale-memory-import").start();
+                    }).create();
+            dialog.show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+        });
+    }
     private void forgetConversation(){
         if(store.enabled||GroupDesk.active()){toast("请先暂停，再清除会话记忆");return;}
         List<ChatRule> rules=new ArrayList<>(store.config.rules.values());
@@ -1032,15 +1072,18 @@ public final class MainActivity extends LibraryUi {
         TextView memory=button("",false,null);append(box,memory,12);
         TextView desc=hint(box,"");
         TextView advanced=button("高级对话设置   ˅",false,null);
-        append(box,advanced,10);
-        LinearLayout detail=stack(false);append(box,detail,6);detail.setVisibility(View.GONE);
+
+        LinearLayout detail=stack(false);detail.setVisibility(View.GONE);
         TextView depth=button("",false,v->numberChoice((TextView)v,"最近轮数",
                 mode[0]==2?new int[]{1,3,5,10,20,30,50,60,100}:new int[]{1,3,5,10},turns," 轮"));
-        append(detail,depth,4);
+        append(box,depth,4);
         TextView cost=button("对话预算   ·   "+budget[0]+" Token",false,v->numberChoice((TextView)v,"对话预算",
                 new int[]{2000,5500,10000,20000},budget," Token"));
-        append(detail,cost,8);
-        TextView note=hint(detail,"对话预算按本轮来信和历史估算，优先保留最近的完整问答。人设和生成上限另计。");
+        append(box,cost,8);
+        TextView note=hint(box,"对话预算按本轮来信和历史估算，优先保留最近的完整问答。人设和生成上限另计。");
+        TextView bring=button("带入近期对话",false,v->importConversation());
+        append(box,bring,8);
+        append(box,advanced,10);append(box,detail,6);
         append(detail,button("生成上限   ·   "+output[0]+" Token",false,v->numberChoice((TextView)v,"生成上限",
                 new int[]{256,512,768,1024},output," Token")),10);
         hint(detail,"TalkBack 联动会把长回复按句分条，逐条核对。超过 1200 个字符或 24 条的回复会跳过。");
@@ -1054,9 +1097,11 @@ public final class MainActivity extends LibraryUi {
             depth.setText("最近轮数   ·   "+turns[0]+" 轮");
             depth.setVisibility(mode[0]==0?View.GONE:View.VISIBLE);
             cost.setVisibility(mode[0]==2?View.VISIBLE:View.GONE);note.setVisibility(cost.getVisibility());
+            bring.setVisibility(mode[0]==2&&c.deep?View.VISIBLE:View.GONE);
             desc.setText(mode[0]==0?"不附带历史对话。回复记录仍在本机短期保留。":mode[0]==1?
                 "从 24 小时内的回复记录里取同一会话已提交的问答，随下次来信发给模型。":
-                "按会话加密保留新对话，最长 90 天。近期问答和相关旧对话摘录会随来信发给所选模型，可能增加用量。");
+                "每个会话单独加密保留新对话，最长 90 天。近期问答和相关旧对话可能发给所选模型，增加用量。"
+                +(c.deep?"":"保存后可选择带入近期对话。"));
         };
         memory.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("会话记忆")
             .setSingleChoiceItems(memoryChoices,mode[0],(dialog,i)->{

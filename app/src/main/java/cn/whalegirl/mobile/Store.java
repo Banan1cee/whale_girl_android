@@ -98,6 +98,7 @@ final class Store {
                         turns,budget,System.currentTimeMillis());
                 pairs=frame.recent;text=frame.input;
             }
+            history.included=pairs.size();
             return Model.request(url,open("key:"+url,sealed),
                 Model.payload(url,model,prompt,text,group,group?role.group:role.personal,pairs,outputTokens),conversation);
         }
@@ -132,6 +133,7 @@ final class Store {
         final List<String[]> shortTerm=new ArrayList<>();
         String id="",speaker="";
         Future<List<DialogueMemory.Turn>> snapshot;
+        int included;
     }
     private MemoryJournal journal(Context c){
         SharedPreferences storage=c.getSharedPreferences("dialogue_v1",Context.MODE_PRIVATE);
@@ -208,6 +210,14 @@ final class Store {
         if (!prefs.contains("senderUpgrade")) {
             prefs.edit().putBoolean("enabled",false).putBoolean("auto",false)
                 .putBoolean("senderUpgrade",true).apply();
+        }
+        if(DialogueMemory.needsEnhancedDefault(prefs.contains("deepMemory"),
+                prefs.getBoolean("memory",false),prefs.contains("turns"))){
+            // Expanding model context invalidates an old send authorization.
+            // No old reply is copied into the journal by this migration.
+            TalkBackLink.revoke(c);
+            prefs.edit().putBoolean("memory",true).putBoolean("deepMemory",true)
+                    .putBoolean("enabled",false).apply();
         }
         refresh();
         enabled = !TalkBackLink.enabled(c)&&config.ready() && prefs.getBoolean("enabled",false);
@@ -330,7 +340,7 @@ final class Store {
         final String chat, input, output;
         final long time;
         final boolean group;
-        boolean submitted,waitForEcho,archived;
+        boolean submitted,waitForEcho,archived,echoed;
         String note,token="",roleName="";
         Entry(String chat, String input, String output, boolean group, String note) {
             this.chat=chat; this.input=input; this.output=output; this.group=group;
@@ -339,11 +349,11 @@ final class Store {
         Entry(JSONObject o) throws JSONException {
             chat=o.getString("chat"); input=o.getString("input"); output=o.getString("output");
             time=o.getLong("time"); group=o.getBoolean("group"); submitted=o.getBoolean("submitted");
-            note=o.getString("note"); token=o.optString("token",""); roleName=o.optString("roleName","");
+            note=o.getString("note"); echoed=o.optBoolean("echoed",DialogueMemory.legacyEcho(note)); token=o.optString("token",""); roleName=o.optString("roleName","");
         }
         JSONObject json() throws JSONException {
             return new JSONObject().put("chat",chat).put("input",input).put("output",output)
-                .put("time",time).put("group",group).put("submitted",submitted).put("note",note).put("token",token).put("roleName",roleName);
+                .put("time",time).put("group",group).put("submitted",submitted).put("echoed",echoed).put("note",note).put("token",token).put("roleName",roleName);
         }
     }
     private void prune() {
@@ -370,6 +380,31 @@ final class Store {
         ChatRule r=config.rules.get(e.chat);
         if(r==null||r.group!=e.group||!config.historyKey(r).equals(e.token))return;
         journal.append(e.token,new DialogueMemory.Turn(e.time,e.input,e.output,speaker),System.currentTimeMillis());
+    }
+    List<DialogueMemory.Turn> recentForImport(ChatRule rule){
+        List<DialogueMemory.Turn> result=new ArrayList<>();
+        if(!config.deep||config.rules.get(rule.name)!=rule)return result;
+        String id=config.historyKey(rule);
+        long now=System.currentTimeMillis();
+        for(Entry e:entries()){
+            if(!DialogueMemory.matchesImport(rule,id,e.token,e.chat,e.group,e.submitted,e.echoed,e.time,now))continue;
+            // Do not infer a group member from the text of an older entry.
+            DialogueMemory.Turn t=new DialogueMemory.Turn(e.time,e.input,e.output,"");
+            if(t.usable(now))result.add(0,t);
+        }
+        return result;
+    }
+    Future<Integer> importRecent(ChatRule rule,List<DialogueMemory.Turn> reviewed){
+        if(!config.deep||config.rules.get(rule.name)!=rule||enabled||GroupDesk.active())
+            throw new IllegalArgumentException("状态已变化，请暂停后重新选择");
+        List<DialogueMemory.Turn> current=recentForImport(rule);
+        if(reviewed.isEmpty()||current.size()!=reviewed.size())throw new IllegalArgumentException("记录已变化，请重新选择");
+        for(int i=0;i<current.size();i++){
+            DialogueMemory.Turn t=current.get(i),r=reviewed.get(i);
+            if(t.time!=r.time||!t.input.equals(r.input)||!t.output.equals(r.output))
+                throw new IllegalArgumentException("记录已变化，请重新选择");
+        }
+        return journal.importRecent(config.historyKey(rule),current,System.currentTimeMillis());
     }
     void forgetChat(ChatRule r){
         if(config.rules.get(r.name)!=r)throw new IllegalArgumentException("请重新选择会话");

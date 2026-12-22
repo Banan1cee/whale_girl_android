@@ -48,6 +48,33 @@ final class MemoryJournal {
             catch(Exception e){unavailable=true;return Collections.<DialogueMemory.Turn>emptyList();}
         });
     }
+    // Merge only the reviewed local replies, preserving any newer or richer
+    // journal entry. Sorting and duplicate detection happen on the serial queue.
+    Future<Integer> importRecent(String id,List<DialogueMemory.Turn> reviewed,long now){
+        List<DialogueMemory.Turn> copy=new ArrayList<>(reviewed);
+        return serial.submit(()->{
+            try{
+                List<DialogueMemory.Turn> records=open(id,now);
+                List<DialogueMemory.Turn> added=new ArrayList<>();
+                for(DialogueMemory.Turn item:copy){
+                    if(!item.usable(now)||now-item.time>=DialogueMemory.DAY)continue;
+                    boolean known=false;
+                    for(DialogueMemory.Turn t:records){
+                        if(t.time==item.time&&t.input.equals(item.input)&&t.output.equals(item.output)){
+                            known=true;break;
+                        }
+                    }
+                    if(!known){records.add(item);added.add(item);}
+                }
+                if(added.isEmpty())return 0;
+                records.sort(Comparator.comparingLong(t->t.time));
+                List<DialogueMemory.Turn> kept=DialogueMemory.bounded(records,now);
+                added.retainAll(kept);
+                if(!added.isEmpty())disk.write(id,DialogueMemory.pack(kept));
+                return added.size();
+            }catch(Exception e){unavailable=true;return -1;}
+        });
+    }
     void append(String id,DialogueMemory.Turn turn,long now){
         serial.execute(()->{
             try{
