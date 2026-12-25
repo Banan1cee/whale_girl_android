@@ -34,6 +34,7 @@ final class GroupDesk implements GroupDriver.Port {
     private boolean hadNotificationAccess;
     private final BridgeLink.Panel panelHealth=new BridgeLink.Panel();
     private boolean launched,firstWindow,standby;
+    private long returningUntil;
     private int scans,visible,failed,peakRows,peakNames,edits;
     private final Map<String,Stat> stats=new LinkedHashMap<>();
     private final ExecutorService workers;
@@ -178,7 +179,7 @@ final class GroupDesk implements GroupDriver.Port {
     }
     static void notifyOther(String title,boolean group,String body,long posted,WeChatListener.ChatLink link){
         GroupDesk g=running;
-        if(g==null||!g.mayAct()||posted<g.startedWall)return;
+        if(g==null||g.returningUntil>0||!g.mayAct()||posted<g.startedWall)return;
         long age=System.currentTimeMillis()-posted;
         if(age<0||age>15000)return;
         boolean accepted=g.driver.signal(title,group,body,posted,SystemClock.elapsedRealtime());
@@ -221,6 +222,21 @@ final class GroupDesk implements GroupDriver.Port {
     private void later(int ms){ui.removeCallbacks(loop);ui.removeCallbacks(early);if(running==this)ui.postDelayed(loop,ms);}
     private boolean valid(){return running==this&&service==host&&store.revision==rev&&!store.enabled&&host.groupUnlocked()
             &&(readOnly||TalkBackLink.approved(host)&&FollowState.authorized(FollowState.scope(targets()),TalkBackLink.selected(host)));}
+    private void returnForNotice(long now){
+        Intent home=new Intent(host,MainActivity.class).setAction(ACTION)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        try{
+            host.startActivity(home);
+            returningUntil=now+3000;
+            Diagnostics.record(host,Kind.PARK);
+        }catch(RuntimeException denied){Diagnostics.record(host,Kind.PARK_FAILED);}
+    }
+    @android.annotation.TargetApi(33)
+    private void refreshTitle(AccessibilityNodeInfo root){
+        boolean accepted=false;
+        try{accepted=host.clearCachedSubtree(root);}catch(RuntimeException ignored){}
+        Diagnostics.record(host,Kind.REFRESH_TITLE,accepted?1:0);
+    }
     private void run(){
         if(running!=this)return;
         try{
@@ -253,10 +269,17 @@ final class GroupDesk implements GroupDriver.Port {
             }
             if(readOnly&&now-started>=300000){stop("5 分钟只读测试结束");return;}
             AccessibilityNodeInfo root=host.groupWindow();
-            // The owner can return to the status page after an unverified
-            // navigation. Wait for a fresh notification rather than stale rows.
+            // Require the dashboard to actually resume before accepting a fresh
+            // notification. In particular, never replay the timed-out list item.
+            if(returningUntil>0){
+                if(root==null&&store.ui!=null)invalidSince=0;
+                else if(now<returningUntil){later(200);return;}
+                else Diagnostics.record(host,Kind.PARK_FAILED);
+                returningUntil=0;
+            }
             if(!standby&&driver.canRearm()&&BridgeLink.waitAtHome(readOnly,root!=null,store.ui!=null,Build.VERSION.SDK_INT)){
                 driver.rearm(now);links.clear();standby=true;invalidSince=0;
+                Diagnostics.record(host,Kind.STANDBY);
                 startedWall=System.currentTimeMillis();hint=standbyText();redraw();store.notifyUi();
             }
             if(standby){
@@ -284,7 +307,7 @@ final class GroupDesk implements GroupDriver.Port {
             if(root==null){
                 if(!readOnly&&(firstWindow||now-started>7000)){
                     if(invalidSince==0){
-                        invalidSince=now;driver.windowMissing();Diagnostics.record(host,Kind.FOCUS_LOST);
+                        invalidSince=now;driver.windowMissing();Diagnostics.record(host,host.otherForeground?Kind.OTHER_WINDOW:Kind.FOCUS_LOST);
                     }else if(now-invalidSince>driver.windowGrace()){stop("已离开微信，本轮已暂停");return;}
                 }
                 later(400);return;
@@ -304,7 +327,10 @@ final class GroupDesk implements GroupDriver.Port {
             if(!readOnly){
                 if(!on(host)){stop("读屏已关");return;}
                 if(!valid()){stop("操作条件变化");return;}
+                if(driver.retryHeading(f,now)&&Build.VERSION.SDK_INT>=33)refreshTitle(root);
                 driver.step(f,now);
+                if(driver.canRearm()&&driver.takePanelRecovery(f,Build.VERSION.SDK_INT,
+                        hadNotificationAccess&&WeChatListener.connected())&&mayAct())returnForNotice(now);
                 if(driver.phase==GroupDriver.Phase.STOP){
                     Toast.makeText(host,driver.problem,Toast.LENGTH_SHORT).show();
                     stop(driver.problem);return;
@@ -315,13 +341,13 @@ final class GroupDesk implements GroupDriver.Port {
                 if(driver.ready(f))for(GroupQueue.Call call:queue.issue(now))request(call);
                 if(driver.stay&&driver.selected!=null)hint=driver.selected.state;
                 if(driver.phase==GroupDriver.Phase.BACK)hint=driver.unwindTo==null?"返回找新消息":"收起聊天卡片";
-                if(driver.phase==GroupDriver.Phase.OPEN)hint="核对目标会话";
+                if(driver.phase==GroupDriver.Phase.OPEN)hint=f.missingHeading()?"重新核对标题":"核对目标会话";
                 if(driver.phase==GroupDriver.Phase.FILLED)hint="核对输入框"+driver.selected.progress();
                 if(driver.phase==GroupDriver.Phase.VERIFY)hint="核对回显"+driver.selected.progress();
                 if(!driver.waiting().isEmpty())hint=driver.waiting();
             }
             trace(f);
-            if(driver.canRearm()&&f.editors==1&&f.titles==0)hint="未核实·回面板";
+            if(driver.canRearm()&&f.editors==1&&f.titles==0)hint=returningUntil>0?"返回等新通知":"未核实·回面板";
             if(!hint.equals(prev)){
                 redraw();
                 if(!readOnly&&!floating()&&("等待新消息".equals(hint)||"请检查微信草稿".equals(hint)))
@@ -484,7 +510,8 @@ final class GroupDesk implements GroupDriver.Port {
         if(driver.obscured>=0)return Kind.HOLD;
         if(driver.waitingPosition)return Kind.NO_ANCHOR;
         if(driver.phase==GroupDriver.Phase.BACK)return Kind.BACK;
-        if(driver.phase==GroupDriver.Phase.OPEN)return Kind.OPEN;
+        if(driver.phase==GroupDriver.Phase.OPEN)
+            return f.editors==1&&(f.titles!=1||f.conflicting)?Kind.NO_TITLE:Kind.OPEN;
         if(f.list())return Kind.LIST;
         if(f.editors!=1)return Kind.NO_EDITOR;
         if(f.titles!=1||f.conflicting)return Kind.NO_TITLE;
@@ -535,6 +562,12 @@ final class GroupDesk implements GroupDriver.Port {
             Diagnostics.record(host,Kind.ROW_CHECK,driver.proofOld,driver.proofCurrent,driver.proofCommon,
                     driver.proofFlags,driver.proofPart,driver.proofTotal);
         if(next!=previousStage&&next!=Kind.CLICK&&next!=Kind.STOP)Diagnostics.record(host,next);
+        if(next==Kind.NO_TITLE&&previousStage!=next){
+            Diagnostics.record(host,Kind.TITLE,f.headerParts,f.idHits,f.idShown,f.idFound,f.titles,f.conflicting?1:0);
+            Diagnostics.record(host,Kind.TITLE_REASON,f.idHidden,f.idProtected,f.idWrong,f.idOutside,f.containerMatched?1:0);
+        }
+        if(f.containerMatched&&f.titles==1&&!f.conflicting&&(previousStage==Kind.OPEN||previousStage==Kind.NO_TITLE))
+            Diagnostics.record(host,Kind.PAGE_TITLE);
         if(next==Kind.NO_ANCHOR&&previousStage!=next)
             Diagnostics.record(host,Kind.POSITION,driver.lastOld,driver.lastCurrent,driver.lastShared);
         previousStage=next;lastFocus=focus;
@@ -605,6 +638,7 @@ final class GroupDesk implements GroupDriver.Port {
         else if(driver.waitingPosition)b.append("。请将原聊天滚回最新消息，核对上次位置后会自动继续。");
         else if(driver.awaitingClear)b.append("清理未发草稿".equals(hint)?"。已取消本次回复，正在核对空输入框。":"。未改动输入框，请自行检查并保留或清空草稿。输入框清空后只回复新消息。");
         if(standby){
+            if(driver.navMisses>0)b.append("。上次未能核实聊天标题，已跳过那条消息");
             if(!WeChatListener.connected())b.append("。保持在状态页，等提示变为「等待微信通知」后再发新消息。");
             else b.append("。保持亮屏，名单里的第一条合规微信通知会打开对应聊天。");
         }else if("未核实·回面板".equals(hint))b.append("。点悬浮窗的面板，等待新通知重新进入，不会补发。");

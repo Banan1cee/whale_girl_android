@@ -7,8 +7,8 @@ android {
         applicationId 'cn.whalegirl.mobile'
         minSdk 28
         targetSdk 35
-        versionCode 46
-        versionName '0.8.1'
+        versionCode 49
+        versionName '0.8.2'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8

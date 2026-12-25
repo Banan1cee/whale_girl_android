@@ -287,8 +287,16 @@ public class HostChecks {
         check(Release.select(list.toString())==null,"skip desktop bundles");
         check(Release.select("[]")==null,"no releases yet");
         check("https://wgirl.zyyc.cc/".equals(Release.SITE),"official website");
-        check("whalegirl12/whale_girl_android".equals(Release.REPO),"independent Android repository");
-        check("0.8.1".equals(Release.VERSION)&&Release.compare("0.8.0",Release.VERSION)<0,"upgrade from 0.7.x");
+        check("Banan1cee/whale_girl_android".equals(Release.REPO),"independent Android repository");
+        check("0.8.2".equals(Release.VERSION)&&Release.compare("0.8.1",Release.VERSION)<0,"upgrade from 0.8.1");
+        Release current=Release.select(new JSONArray().put(beta("0.8.1")).put(beta("0.8.2")).toString());
+        check(current!=null&&current.preview&&current.version.equals(Release.VERSION)
+                &&current.download.equals("https://github.com/Banan1cee/whale_girl_android/releases/download/v0.8.2/WhaleGirl-0.8.2.apk"),
+                "public 0.8.2 under the new owner");
+        JSONObject transferred=beta("0.8.2");
+        transferred.getJSONArray("assets").getJSONObject(0).put("browser_download_url",
+                "https://github.com/whalegirl12/whale_girl_android/releases/download/v0.8.2/WhaleGirl-0.8.2.apk");
+        check(Release.select(new JSONArray().put(transferred).toString())==null,"reject assets on the former path");
         String name="WhaleGirl-"+Release.VERSION+".apk";
         v.put("assets",new JSONArray().put(new JSONObject().put("name",name).put("browser_download_url",Release.PAGE+"/download/android-test/"+name)));
         check(Release.VERSION.equals(Release.select(new JSONArray().put(v).toString()).version),"recognize universal artifact");

@@ -22,7 +22,10 @@ public class AccessibilityNodeInfo {
     public int getWindowId(){return window;}
     public void getBoundsInScreen(Rect b){b.set(bounds);}
     public String getText(){return name;}
-    public String pane="";
+    public String pane="",containerTitle="";
+    public boolean focused;
+    public boolean isFocused(){return focused;}
+    public String getContainerTitle(){return containerTitle;}
     public String getPaneTitle(){return pane;}
     public String viewId="";
     public String getViewIdResourceName(){return viewId;}

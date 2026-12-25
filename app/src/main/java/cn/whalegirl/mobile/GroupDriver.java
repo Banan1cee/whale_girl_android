@@ -91,6 +91,7 @@ final class GroupDriver {
     // Losing the active window is not a license to click on return. A fresh
     // pair of observations must verify this exact session's unchanged editor.
     void windowMissing(){
+        headingSince=-1;tappedList=false;parkEligible=false;
         stable="";
         if(phase==Phase.FILLED){focusGap=true;waitLayout("chat");}
         if(phase==Phase.STAY&&selected!=null&&selected.part>0)selected.miss("窗口变化，停止分条");
@@ -123,6 +124,39 @@ final class GroupDriver {
     private int linkedWindow=-1;
     private long linkedPost=-1;
     int cardBacks,returnProofs,navMisses;
+    private boolean tappedList,parkedOnce;
+    private int headingWindow=-1,refreshes;
+    private long headingSince=-1;
+    private boolean parkEligible;
+    // A title can remain cached as invisible after the list switches to chat.
+    // Invalidate only this service's WeChat subtree, at most twice per visit.
+    // No retry is itself proof of a recipient.
+    boolean retryHeading(GroupPage page,long now){
+        if(page==null||!(phase==Phase.OPEN||phase==Phase.LIST&&!started)
+                ||!page.missingHeading()){
+            headingSince=-1;
+            if(page!=null&&page.list())refreshes=0;
+            return false;
+        }
+        if(headingWindow!=page.window||headingSince<0){
+            if(headingWindow!=page.window){
+                if(headingWindow!=-1)tappedList=false;
+                refreshes=0;
+            }
+            headingWindow=page.window;headingSince=now;
+        }
+        if(refreshes>=2||now-headingSince<(refreshes==0?350:1400))return false;
+        refreshes++;return true;
+    }
+    // Only a failed row click we initiated can return to the dashboard.
+    // Manual navigation, an active draft and a failed notification never loop.
+    boolean takePanelRecovery(GroupPage page,int sdk,boolean connected){
+        boolean allowed=parkEligible&&!parkedOnce&&sdk>=31&&connected&&canRearm()
+                &&page!=null&&page.window==headingWindow&&page.safeToPark();
+        parkEligible=false;
+        if(allowed)parkedOnce=true;
+        return allowed;
+    }
     // Memory only, per approved card and only for the lifetime of this session.
     // Three ordered rows must include the last positively identified own echo.
     private final Map<GroupQueue.Lane,List<String>> tails=new IdentityHashMap<>();
@@ -236,6 +270,8 @@ final class GroupDriver {
     void phase(Phase next,long time){
         if(next!=Phase.STAY&&next!=Phase.VERIFY)beforeClick=null;
         releaseDraft();focusGap=false;undoing=false;abortForNew=false;beforeUndo=null;
+        tappedList=false;parkEligible=false;
+        if(next==Phase.OPEN){headingSince=-1;headingWindow=-1;refreshes=0;}
         phase=next;since=time;stable="";window=-1;obscured=-1;waitingPosition=false;positionSince=-1;
         layoutWait=false;awaitingClear=false;waitingKeyboard=false;
     }
@@ -651,6 +687,8 @@ final class GroupDriver {
     }
     void step(GroupPage f,long now){
         if(phase==Phase.STOP)return;
+        if(tappedList&&headingWindow!=-1&&(f==null||f.incomplete||f.editors!=1))tappedList=false;
+        if(tappedList&&f!=null&&f.editors>0&&!f.safeToPark())tappedList=false;
         if(phase!=Phase.LIST && phase!=Phase.STAY && now-since>7500){
             if((phase==Phase.FILLED||phase==Phase.VERIFY)&&f!=null&&f.window==stayWindow&&!f.duplicate
                     &&(f.titles==0||f.identity(selected.rule))){
@@ -665,7 +703,10 @@ final class GroupDriver {
                     if(lane.dirty||lane.pending())lane.miss("切页未确认，已跳过");
                     lane.known=false;
                 }
-                navMisses++;resetStay();started=false;phase(Phase.LIST,now);return;
+                boolean recover=tappedList&&phase==Phase.OPEN&&!viaLink&&headingSince>=0
+                        &&now-headingSince>=1000&&f.window==headingWindow&&f.safeToPark();
+                navMisses++;resetStay();started=false;phase(Phase.LIST,now);
+                parkEligible=recover;return;
             }
             String code=phase.name();
             String stage=phase==Phase.BACK?"返回列表":phase==Phase.OPEN?"核对目标聊天":phase==Phase.FILLED?"核对发送按钮":"核对发送回显";
@@ -757,7 +798,7 @@ final class GroupDriver {
             GroupPage.Tile row=f.tiles.get(next.rule.name);
             if(!settle(next.rule.token+"\n"+row.preview+"\n"+row.badge,f.window,now))return;
             if(row.target==null||!port.click(row.target)){stop("未找到唯一可点击的会话行，已暂停");return;}
-            opens++;viaLink=false;selected=next;phase(Phase.OPEN,now);return;
+            opens++;viaLink=false;selected=next;phase(Phase.OPEN,now);tappedList=true;return;
         }
         GroupQueue.Lane l=selected;
         if(!f.chat(l.rule)||stay&&f.window!=stayWindow){

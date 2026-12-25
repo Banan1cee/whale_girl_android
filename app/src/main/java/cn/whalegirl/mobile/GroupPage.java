@@ -40,6 +40,7 @@ final class GroupPage {
     final Rect screen=new Rect(), field=new Rect();
     private final List<Row> rows=new ArrayList<>();
     private final List<Part> other=new ArrayList<>();
+    private final Set<AccessibilityNodeInfo> listParents=new HashSet<>();
     final int window;
     int width,height,nodes,visible,lists,editors,buttons,backs,titles;
     boolean incomplete,duplicate,groupProof,writable;
@@ -63,7 +64,9 @@ final class GroupPage {
     boolean conflicting,byContinuity;
     private final Set<String> toolbarQueries=new HashSet<>();
     private final Set<String> candidates=new LinkedHashSet<>();
-    private final List<String> pageLabels=new ArrayList<>();
+    int idHidden,idProtected,idWrong,idOutside;
+    boolean containerMatched;
+    private static final Pattern SHORT_PAGE=Pattern.compile("^与(.+?)的聊天$");
     private static final Pattern PAGE=Pattern.compile("^(?:当前所在页面|当前页面)[,，:：]\\s*与(.+?)的聊天$");
     String group="";
     AccessibilityNodeInfo editor,send,back;
@@ -88,10 +91,12 @@ final class GroupPage {
                 matchFlags|=64;
                 checkHeader(windowTitle,names,16,true);
             }
-            for(String text:pageLabels)checkHeader(text,names,32,false);
+
             // Some LauncherUI toolbars are not children of the traversed root.
             // IDs select candidates only. Never authorize by an ID or substring.
             byId(root,names);
+            if(containerMatched&&(idProtected>0||idWrong>0||idOutside>0||idHits>1||idFound==1&&(matchFlags&4096)==0
+                    ||headerParts>0&&(matchFlags&(2|4))==0))conflicting=true;
             if(candidates.isEmpty()&&!conflicting)searchTitle(root,names);
             titles=candidates.size();
             if(titles==1)group=candidates.iterator().next();
@@ -115,7 +120,7 @@ final class GroupPage {
     // from a hidden node, start from this hint alone, or resolve a visible conflict.
     List<GroupQueue.Bubble> returnRows(ChatRule rule){
         if(incomplete||duplicate||conflicting||titles!=0||lists!=1||!composer()||!writable||backs!=1
-                ||headerParts!=0||idHits!=1||idShown!=0||rawToolbar!=1||toolbarQueries.size()!=1
+                ||headerParts!=0||idHits!=1||idHidden!=1||rawToolbar!=1||toolbarQueries.size()!=1
                 ||!toolbarQueries.contains(rule.name)||groupProof&&!rule.group)return null;
         List<GroupQueue.Bubble> output=new ArrayList<>();
         boolean proof=groupProof;
@@ -144,12 +149,9 @@ final class GroupPage {
         if(shown){
             visible++;
             Part p=new Part(n,b,type,false);
-            if(row!=null)row.parts.add(p);else {
-                other.add(p);
-                if(b.top<=screen.top+height*.14 && b.width()>=width*.5 && b.height()>=height*.5
-                        &&!p.desc.isEmpty())pageLabels.add(p.desc);
-            }
+            if(row!=null)row.parts.add(p);else other.add(p);
         }
+        int priorLists=lists;
         int count=n.getChildCount();
         if(count>200){incomplete=true;return;}
         for(int k=0;k<count && !incomplete;k++){
@@ -157,6 +159,7 @@ final class GroupPage {
             if(list&&child!=null){next=new Row(child);rows.add(next);}
             walk(child,next,depth+1);
         }
+        if(shown&&!list&&lists>priorLists)listParents.add(n);
     }
     private AccessibilityNodeInfo action(AccessibilityNodeInfo n,boolean item){
         Rect r=new Rect();
@@ -247,11 +250,13 @@ final class GroupPage {
         idHits=hits.size();
         if(idHits>12){conflicting=true;return;}
         for(AccessibilityNodeInfo title:hits){
-            if(!safeNode(title)||!title.isVisibleToUser()||!NAME_ID.equals(title.getViewIdResourceName())
-                    ||!String.valueOf(title.getClassName()).endsWith("TextView"))continue;
+            if(!safeNode(title)){idProtected++;continue;}
+            if(!NAME_ID.equals(title.getViewIdResourceName())
+                    ||!String.valueOf(title.getClassName()).endsWith("TextView")){idWrong++;continue;}
+            if(!title.isVisibleToUser()){idHidden++;continue;}
             idShown++;
             Rect label=new Rect();title.getBoundsInScreen(label);
-            if(!centerTitle(label))continue;
+            if(!centerTitle(label)){idOutside++;continue;}
             if(++idFound>1){conflicting=true;return;}
             String text=Policy.clean(title.getText());
             if(text.isEmpty())text=Policy.clean(title.getContentDescription());
@@ -326,10 +331,39 @@ final class GroupPage {
             tailTypes|=p.text?1:String.valueOf(p.node.getClassName()).endsWith("ImageView")?2:4;
         }
     }
+    // Accept only live, visible page metadata. Never use a row label, the editor,
+    // an unseen title's text, a stored event, or an approximate recipient match.
+    private void pageIdentity(Part p,Set<String> names){
+        Rect b=p.bounds;
+        boolean full=b.top<=screen.top+height*.14 && b.width()>=width*.5 && b.height()>=height*.5;
+        boolean shell=full&&b.top<listArea.top&&b.bottom>=listArea.centerY()
+                &&b.left<=listArea.left+width*.08&&b.right>=listArea.right-width*.08;
+        if(full)checkHeader(p.desc,names,32,false);
+        if(!shell||!listParents.contains(p.node))return;
+        if(SHORT_PAGE.matcher(p.desc).matches())
+            checkHeader("当前所在页面, "+p.desc,names,8192,false);
+        if(Build.VERSION.SDK_INT>=34){
+            String title=Policy.clean(p.node.getContainerTitle());
+            if(SHORT_PAGE.matcher(title).matches()){
+                if(names.contains(title)){conflicting=true;return;}
+                title="当前所在页面, "+title;
+            }
+            checkHeader(title,names,8192,true);
+        }
+        containerMatched=(matchFlags&8192)!=0;
+    }
+    boolean missingHeading(){
+        return !incomplete&&!duplicate&&!conflicting&&lists==1&&titles==0&&headerParts==0
+                &&idHits<=1&&idShown==0&&idProtected==0&&idWrong==0&&composer();
+    }
+    boolean safeToPark(){
+        return missingHeading()&&writable&&!editor.isFocused()&&!hasInput()&&buttons==0;
+    }
     private void header(Set<String> names){
         boolean countOnly=false;
         for(Part p:other){
             Rect b=p.bounds;String label=p.label();
+            pageIdentity(p,names);
             if(!p.pane.isEmpty()){matchFlags|=512;checkHeader(p.pane,names,1024,true);}
             if(b.top<listArea.top&&b.centerY()<field.top){
                 checkHeader(p.state,names,2048,false);

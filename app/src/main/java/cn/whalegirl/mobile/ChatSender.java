@@ -234,10 +234,12 @@ public final class ChatSender extends AccessibilityService {
             if (Build.VERSION.SDK_INT>=29 && !main.hasCallbacks(tickTask)) schedule(130);
         }
     }
+    boolean otherForeground;
     private int pendingWindows;
     private AccessibilityNodeInfo foregroundRoot() {
         AccessibilityNodeInfo root=getRootInActiveWindow();
-        if (root==null || !Policy.WECHAT.equals(String.valueOf(root.getPackageName()))) return null;
+        otherForeground=root!=null&&!Policy.WECHAT.equals(String.valueOf(root.getPackageName()));
+        if (root==null || otherForeground) return null;
         pendingWindows=0;
         AccessibilityNodeInfo chosen=root;
         for (AccessibilityWindowInfo w:getWindows()) {

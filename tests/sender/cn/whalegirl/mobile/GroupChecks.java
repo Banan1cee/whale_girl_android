@@ -353,6 +353,107 @@ public final class GroupChecks {
         h.stable(pairList("好的",msg(A),2));group=new Screen(A.name,"旧消息");h.stable(group.r);h.now+=2300;h.show(group.r);
         ok(h.q.issue(h.now).isEmpty()&&h.clicks==0,"notification is only a hint until exact bubble");
     }
+    static Screen onePlus(){
+        Screen s=single();
+        s.title.visible=false;s.title.viewId=Policy.WECHAT+":id/obn";
+        s.r.views.put(s.title.viewId,Collections.singletonList(s.title));
+        s.editor.bounds.bottom=s.editor.bounds.top+118;
+        s.send.visible=false;
+        s.left("测试新消息");
+        return s;
+    }
+    static AccessibilityNodeInfo friendRow(boolean unread){
+        AccessibilityNodeInfo r=root();
+        AccessibilityNodeInfo row=tile(list(r),friend.name,"",unread?1:0);
+        row.children.get(1).name=unread?"测试新消息":"旧消息";
+        return r;
+    }
+    static Robot openFromList(){
+        Robot h=new Robot(Collections.singletonList(friend));
+        h.show(friendRow(false));h.stable(friendRow(true));
+        ok(h.d.phase==GroupDriver.Phase.OPEN&&h.taps==1,"stable private row clicked once");
+        return h;
+    }
+    static int waitForTitle(Robot h,Screen s){
+        int refreshed=0;
+        while(h.d.phase==GroupDriver.Phase.OPEN&&h.now<20000){
+            if(h.d.retryHeading(h.page(s.r),h.now))refreshed++;
+            h.show(s.r);
+        }
+        return refreshed;
+    }
+    static void onePlusTitles(){
+        int api=android.os.Build.VERSION.SDK_INT;
+        android.os.Build.VERSION.SDK_INT=34;
+        try{
+            Robot h=openFromList();
+            Screen s=onePlus();
+            GroupPage f=h.page(s.r);
+            ok(f.lists==1&&f.editors==1&&f.field.height()==118&&f.headerParts==0&&f.idHits==1&&f.idHidden==1
+                    &&f.idShown==0&&f.idFound==0&&f.titles==0&&!f.conflicting&&f.bubbles.isEmpty(),"KB2000 0/1/0/0/0/0");
+            ok(waitForTitle(h,s)==2,"bounded 14 refresh after list transition");
+            ok(h.d.canRearm()&&h.fills==0&&h.clicks==0&&h.q.issue(h.now).isEmpty(),"list timeout never generates");
+            ok(h.d.takePanelRecovery(h.page(s.r),34,true)&&!h.d.takePanelRecovery(h.page(s.r),34,true),"only one dashboard return");
+            h.d.rearm(h.now);h.linkAvailable=true;
+            ok(!h.d.firstNotice(h.now),"timed out message not replayed");
+            ok(h.d.signal(friend.name,false,"新的通知",12,h.now)&&h.d.firstNotice(h.now),"fresh direct route");
+            Screen direct=single();direct.left("新的通知");h.stable(direct.r);h.stable(direct.r);h.now+=1000;
+            GroupQueue.Call job=h.q.issue(h.now).get(0);
+            ok(job.prompt.equals("新的通知"),"do not forward stale preview");
+            h.q.finish(job,"模拟答复",h.now);h.stable(direct.r);h.show(direct.r);direct.echo("模拟答复");h.stable(direct.r);
+            ok(h.clicks==1&&h.fills==1&&h.d.verified==1&&h.d.stay,"one fresh reply after dashboard recovery");
+            for(int mode=0;mode<3;mode++){
+                h=openFromList();s=onePlus();
+                h.d.retryHeading(h.page(s.r),h.now);h.show(s.r);h.now+=400;
+                ok(h.d.retryHeading(h.page(s.r),h.now),"missing title retry");
+                if(mode==0)s.title.visible=true;
+                else if(mode==1)s.r.containerTitle=friend.name;
+                else s.r.description="与"+friend.name+"的聊天";
+                h.stable(s.r);h.stable(s.r);h.now+=1000;
+                ok(h.d.stay&&h.d.ready(h.page(s.r)),"current screen title confirmed "+mode);
+                job=h.q.issue(h.now).get(0);
+                ok(job.prompt.equals("测试新消息"),"only matching incoming bubble "+mode);
+                h.q.finish(job,"回复",h.now);h.stable(s.r);h.show(s.r);s.echo("回复");h.stable(s.r);
+                ok(h.clicks==1&&h.d.verified==1&&!h.d.takePanelRecovery(h.page(s.r),34,true),"verified reply stays "+mode);
+            }
+            h=new Robot(Collections.singletonList(friend));
+            s=onePlus();s.r.containerTitle=friend.name+"同事";
+            ok(!h.page(s.r).chat(friend),"longer recipient rejected");
+            s.r.containerTitle="";s.list.children.get(0).containerTitle=friend.name;
+            ok(!h.page(s.r).chat(friend),"message metadata rejected");
+            AccessibilityNodeInfo overlay=s.r.add(node("FrameLayout","",0,0,1080,2400));
+            overlay.containerTitle=friend.name;
+            ok(!h.page(s.r).chat(friend),"another full-screen panel cannot name this list");
+            s.r.containerTitle=friend.name;s.title.sensitive=true;
+            ok(!h.page(s.r).chat(friend)&&h.page(s.r).idProtected==1,"protected title not replaced");
+            s=onePlus();s.r.containerTitle=friend.name;s.title.name="另一位好友";s.title.visible=true;
+            ok(!h.page(s.r).chat(friend),"visible contradiction vetoes container");
+            s=onePlus();s.r.containerTitle=friend.name+" (5)";
+            ok(!h.page(s.r).chat(friend),"group and private remain distinct");
+            s.r.containerTitle=friend.name;android.os.Build.VERSION.SDK_INT=33;
+            ok(!h.page(s.r).chat(friend),"no Android 14 metadata on older devices");
+            android.os.Build.VERSION.SDK_INT=34;
+            s=onePlus();h.stable(s.r);h.now+=9000;h.show(s.r);
+            ok(!h.d.takePanelRecovery(h.page(s.r),34,true),"no launch from manually opened chat");
+            for(int mode=0;mode<7;mode++){
+                h=openFromList();s=onePlus();
+                if(mode==0)s.editor.name="本人的草稿";
+                if(mode==1)s.editor.focused=true;
+                if(mode==2)h.d.windowMissing();
+                if(mode==3)s.title.sensitive=true;
+                if(mode==6){
+                    h.d.retryHeading(h.page(s.r),h.now);h.show(s.r);
+                    h.d.retryHeading(h.page(friendRow(false)),h.now);h.show(friendRow(false));
+                }
+                waitForTitle(h,s);
+                ok(!h.d.takePanelRecovery(h.page(s.r),mode==4?30:34,mode!=5)&&h.fills==0&&h.clicks==0,"no unsafe return "+mode);
+            }
+            h=new Robot(Collections.singletonList(friend));s=onePlus();h.linkAvailable=true;
+            ok(h.d.signal(friend.name,false,"测试新消息",21,h.now)&&h.d.firstNotice(h.now),"notification route");
+            waitForTitle(h,s);
+            ok(!h.d.takePanelRecovery(h.page(s.r),34,true)&&h.fills==0,"direct failure never loops");
+        }finally{android.os.Build.VERSION.SDK_INT=api;}
+    }
     static void launcher(){
         for(int top:new int[]{214,814}){
             Screen s=single();s.title.name="";s.list.bounds.top=top;
@@ -1351,7 +1452,7 @@ public final class GroupChecks {
         ok(ReplyParts.split(paragraph(50)).size()==1,"short text stays together");
     }
     public static void main(String[] args){
-        firstCroppedThenNine();timedConversations();delayedFrames();lateThenBurst();fiveThenTwo();croppedGroup();twoStableRows();segmented();
+        onePlusTitles();firstCroppedThenNine();timedConversations();delayedFrames();lateThenBurst();fiveThenTwo();croppedGroup();twoStableRows();segmented();
         three();safety();merges();trial();direct();switchChats();launcher();reroute();uncertain();firstNotice();scrolling();recovery();reflow();rollback();longDraft();paragraphs();keyboard();cards();System.out.println("PASS: "+n+" multi-group and touch checks");
     }
 }
